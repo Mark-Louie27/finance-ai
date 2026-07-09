@@ -1,0 +1,75 @@
+# Python bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+venv.bak/
+env.bak/
+.python-version
+
+# Packaging / build
+build/
+dist/
+develop-eggs/
+downloads/
+.eggs/
+*.egg-info/
+*.egg
+.Python
+
+# Testing / coverage
+.pytest_cache/
+.mypy_cache/
+.pyre/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+
+# Jupyter / notebooks
+.ipynb_checkpoints/
+
+# Machine learning artifacts
+checkpoints/
+models/
+outputs/
+runs/
+artifacts/
+mlruns/
+wandb/
+*.pkl
+*.joblib
+*.h5
+*.hdf5
+*.onnx
+*.pt
+*.pth
+*.bin
+*.ckpt
+*.weights
+
+# Data files
+data/
+*.csv
+*.parquet
+*.feather
+*.jsonl
+*.tsv
+
+# Logs and temp files
+*.log
+*.tmp
+*.temp
+.cache/
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
