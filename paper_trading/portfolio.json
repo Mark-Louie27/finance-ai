@@ -1,0 +1,63 @@
+{
+  "cash": 10.0,
+  "starting_equity": 10.0,
+  "positions": {
+    "EURUSD=X": {
+      "direction": "LONG",
+      "entry_time": "2026-07-11T05:00:00+08:00",
+      "entry_price": 1.14194,
+      "stop_price": 1.14064,
+      "target_price": 1.14325,
+      "size_units": 7.2427,
+      "kelly_fraction": 0.0942,
+      "proba_up": 0.5926
+    },
+    "GBPUSD=X": {
+      "direction": "LONG",
+      "entry_time": "2026-07-11T05:00:00+08:00",
+      "entry_price": 1.33982,
+      "stop_price": 1.33798,
+      "target_price": 1.34166,
+      "size_units": 2.9565,
+      "kelly_fraction": 0.0544,
+      "proba_up": 0.5544
+    },
+    "AUDUSD=X": {
+      "direction": "LONG",
+      "entry_time": "2026-07-11T05:00:00+08:00",
+      "entry_price": 0.69551,
+      "stop_price": 0.69448,
+      "target_price": 0.69653,
+      "size_units": 5.6841,
+      "kelly_fraction": 0.0585,
+      "proba_up": 0.5607
+    },
+    "NZDUSD=X": {
+      "direction": "SHORT",
+      "entry_time": "2026-07-11T05:00:00+08:00",
+      "entry_price": 0.5763,
+      "stop_price": 0.57738,
+      "target_price": 0.57522,
+      "size_units": 11.8148,
+      "kelly_fraction": 0.1276,
+      "proba_up": 0.3724
+    },
+    "USDCHF=X": {
+      "direction": "SHORT",
+      "entry_time": "2026-07-11T05:00:00+08:00",
+      "entry_price": 0.8078,
+      "stop_price": 0.80909,
+      "target_price": 0.80651,
+      "size_units": 5.3411,
+      "kelly_fraction": 0.0689,
+      "proba_up": 0.4311
+    }
+  },
+  "closed_trades": [],
+  "equity_curve": [
+    {
+      "time": "2026-07-12T07:20:42.233488+00:00",
+      "equity": 10.0
+    }
+  ]
+}

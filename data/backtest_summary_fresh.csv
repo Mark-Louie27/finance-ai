@@ -1,0 +1,12 @@
+ticker,window,error
+EURUSD=X,fresh,"Only 0 genuinely new rows available since training ended (2026-07-11 05:00:00+08:00). Not enough for a meaningful fresh backtest yet -- try --window test instead, or wait for more recent data to accumulate."
+GBPUSD=X,fresh,"Only 0 genuinely new rows available since training ended (2026-07-11 05:00:00+08:00). Not enough for a meaningful fresh backtest yet -- try --window test instead, or wait for more recent data to accumulate."
+USDJPY=X,fresh,"Only 0 genuinely new rows available since training ended (2026-07-11 04:00:00+08:00). Not enough for a meaningful fresh backtest yet -- try --window test instead, or wait for more recent data to accumulate."
+AUDUSD=X,fresh,"Only 0 genuinely new rows available since training ended (2026-07-11 05:00:00+08:00). Not enough for a meaningful fresh backtest yet -- try --window test instead, or wait for more recent data to accumulate."
+USDCAD=X,fresh,"Only 0 genuinely new rows available since training ended (2026-07-11 05:00:00+08:00). Not enough for a meaningful fresh backtest yet -- try --window test instead, or wait for more recent data to accumulate."
+NZDUSD=X,fresh,"Only 0 genuinely new rows available since training ended (2026-07-11 05:00:00+08:00). Not enough for a meaningful fresh backtest yet -- try --window test instead, or wait for more recent data to accumulate."
+USDCHF=X,fresh,"Only 0 genuinely new rows available since training ended (2026-07-11 05:00:00+08:00). Not enough for a meaningful fresh backtest yet -- try --window test instead, or wait for more recent data to accumulate."
+XAUUSD=X,fresh,not trained
+BTC-USD,fresh,"Only 0 genuinely new rows available since training ended (2026-07-12 15:00:00+08:00). Not enough for a meaningful fresh backtest yet -- try --window test instead, or wait for more recent data to accumulate."
+ETH-USD,fresh,"Only 0 genuinely new rows available since training ended (2026-07-12 15:00:00+08:00). Not enough for a meaningful fresh backtest yet -- try --window test instead, or wait for more recent data to accumulate."
+SOL-USD,fresh,"Only 0 genuinely new rows available since training ended (2026-07-12 15:00:00+08:00). Not enough for a meaningful fresh backtest yet -- try --window test instead, or wait for more recent data to accumulate."

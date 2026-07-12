@@ -68,6 +68,44 @@ Three additions on top of v1, in the order you asked for:
 importance ranking, so you can see whether the ensemble is actually adding
 anything over either model alone for a given pair.
 
+## Paper trading
+
+Once you've trained models and reviewed the diagnostics, `paper_trade.py`
+simulates trading them with zero real money at risk — a persistent virtual
+portfolio that picks up where it left off each time you run it.
+
+```bash
+python paper_trade.py              # process every pair in UNIVERSE
+python paper_trade.py --tickers EURUSD=X BTC-USD
+python paper_trade.py --reset      # wipe state and start fresh
+```
+
+Each run:
+
+1. For every **open** position, walks every OHLC bar since entry to check
+   if the stop or target was actually touched — so even running this once a
+   day gets you a realistic exit price/time, not just "wherever price
+   happens to be when you next check."
+2. For every **flat** ticker, asks the model for today's signal and opens a
+   new paper position if it clears the threshold, sized via Kelly against
+   your **current paper equity** (not the static `ACCOUNT_EQUITY` in
+   `config.py`) — so compounding and drawdowns actually affect position size
+   over time, same as real trading would.
+3. Saves everything to `paper_trading/portfolio.json` — open positions,
+   closed trade log with real P&L, and an equity curve.
+
+**Run frequency:** daily is fine. Exits are checked bar-by-bar since entry,
+not just at the moment you run the script, so you won't miss a stop/target
+touch by running infrequently — you'll just react to new signals a bit
+slower. No need for hourly cron jobs unless you want faster reactions.
+
+**Before trusting any of this with real money:** paper trading validates
+that your infrastructure works (does it open/close positions at the prices
+it says it will, does sizing behave sensibly) — it does NOT prove the
+underlying model has edge. Check `avg_fold_auc`/`avg_fold_f1` in `meta.json`
+and the diagnostics from `diagnose.py` first; a model with no real signal
+will "paper trade" without crashing just as easily as one that works.
+
 ## Model comparison + charts (v3)
 
 Two more additions, aimed at making this presentable if you're sharing it

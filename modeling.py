@@ -226,7 +226,7 @@ def save_artifacts(ticker: str, model, feat_df: pd.DataFrame, scores_df: pd.Data
                     feature_cols: list, importances: pd.Series, horizon: int, period: str,
                     interval: str, n_splits: int, threshold: float, backtest_stats: dict,
                     model_dir: str, data_dir: str, labeling_params: dict,
-                    classification_report: str = ""):
+                    classification_report: str = "", labeled_data_end=None):
     safe_name = ticker.replace("=", "_")
     os.makedirs(model_dir, exist_ok=True)
     os.makedirs(data_dir, exist_ok=True)
@@ -251,6 +251,13 @@ def save_artifacts(ticker: str, model, feat_df: pd.DataFrame, scores_df: pd.Data
         "backtest": backtest_stats,
         "labeling_params": labeling_params,
         "classification_report": classification_report,
+        # Where labeled_df actually ended (feat_df.parquet is longer -- it's the
+        # full unlabeled feature set, since triple_barrier_labels() drops the
+        # last ~horizon rows for lack of forward data). backtest.py's
+        # get_test_window() needs this to reproduce the real held-out window
+        # instead of just tailing feat_df, which would grab a slightly
+        # different (shifted-later) window than training actually tested on.
+        "labeled_data_end": str(labeled_data_end) if labeled_data_end is not None else None,
         "trained_at": datetime.now(timezone.utc).isoformat(),
         "n_rows_trained_on": len(feat_df),
     }

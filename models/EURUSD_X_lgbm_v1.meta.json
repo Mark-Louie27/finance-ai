@@ -66,6 +66,7 @@
     "vol_span": 50
   },
   "classification_report": "              precision    recall  f1-score   support\n\n        DOWN       0.00      0.00      0.00       261\n          UP       0.48      1.00      0.65       239\n\n    accuracy                           0.48       500\n   macro avg       0.24      0.50      0.32       500\nweighted avg       0.23      0.48      0.31       500\n",
-  "trained_at": "2026-07-12T02:22:53.962327+00:00",
+  "labeled_data_end": "2026-07-11 04:00:00+08:00",
+  "trained_at": "2026-07-12T07:01:50.313649+00:00",
   "n_rows_trained_on": 17166
 }

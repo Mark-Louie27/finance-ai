@@ -86,6 +86,7 @@ def score_ticker(ticker: str, period: str, interval: str) -> dict:
     return {
         "ticker": ticker,
         "bar_time_ph": latest.index[0].strftime("%Y-%m-%d %H:%M %Z"),
+        "bar_time_iso": latest.index[0].isoformat(),
         "signal": signal,
         "proba_up": round(proba_up, 4),
         "close": round(entry_price, 5),

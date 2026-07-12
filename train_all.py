@@ -63,6 +63,7 @@ def train_one(ticker: str, period: str, interval: str, make_charts: bool) -> dic
         model_dir=MODEL_DIR, data_dir=DATA_DIR,
         labeling_params={"pt_mult": PT_MULT, "sl_mult": SL_MULT, "vol_span": VOL_SPAN},
         classification_report=last_fold_eval["classification_report"],
+        labeled_data_end=labeled_df.index.max(),
     )
     print(f"[saved] {model_path}")
     print(last_fold_eval["classification_report"])

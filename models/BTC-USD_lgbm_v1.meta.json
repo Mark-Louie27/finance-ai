@@ -58,7 +58,7 @@
     "total_return": -0.007241853387989439,
     "n_trades": 12,
     "max_drawdown": -0.012166453330241165,
-    "sharpe": -0.41719778841332994
+    "sharpe": -0.41719778841332983
   },
   "labeling_params": {
     "pt_mult": 2.0,
@@ -66,6 +66,7 @@
     "vol_span": 50
   },
   "classification_report": "              precision    recall  f1-score   support\n\n        DOWN       0.37      0.59      0.45       205\n          UP       0.51      0.29      0.37       295\n\n    accuracy                           0.41       500\n   macro avg       0.44      0.44      0.41       500\nweighted avg       0.45      0.41      0.40       500\n",
-  "trained_at": "2026-07-12T02:24:08.164361+00:00",
-  "n_rows_trained_on": 17197
+  "labeled_data_end": "2026-07-12 14:00:00+08:00",
+  "trained_at": "2026-07-12T07:02:56.523638+00:00",
+  "n_rows_trained_on": 17202
 }
