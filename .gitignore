@@ -37,13 +37,11 @@ htmlcov/
 
 # Machine learning artifacts
 checkpoints/
-models/
 outputs/
 runs/
 artifacts/
 mlruns/
 wandb/
-*.pkl
 *.joblib
 *.h5
 *.hdf5
@@ -54,13 +52,6 @@ wandb/
 *.ckpt
 *.weights
 
-# Data files
-data/
-*.csv
-*.parquet
-*.feather
-*.jsonl
-*.tsv
 
 # Logs and temp files
 *.log

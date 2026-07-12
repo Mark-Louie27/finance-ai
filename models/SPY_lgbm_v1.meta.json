@@ -1,0 +1,29 @@
+{
+  "ticker": "SPY",
+  "horizon": 5,
+  "period": "5y",
+  "interval": "1d",
+  "n_splits": 4,
+  "test_size": 120,
+  "threshold": 0.55,
+  "feature_cols": [
+    "rsi_14",
+    "macd",
+    "macd_signal",
+    "ema_20",
+    "ema_50",
+    "ema_ratio",
+    "bb_width",
+    "atr_14",
+    "vol_ma_ratio",
+    "return_1d",
+    "return_2d",
+    "return_3d",
+    "return_5d",
+    "return_10d",
+    "above_ema50"
+  ],
+  "avg_fold_auc": 0.4914624551292859,
+  "trained_at": "2026-07-09T03:45:38.819152+00:00",
+  "n_rows_trained_on": 1205
+}
