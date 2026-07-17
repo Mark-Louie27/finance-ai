@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Project Ferl</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='style.css') }}"
+    />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">FERL</span>
+        <span class="brand-sub">quant signal terminal</span>
+      </div>
+
+      <div class="controls">
+        <select id="ticker-select" class="select"></select>
+
+        <div class="mode-toggle" id="mode-toggle">
+          <button class="mode-btn active" data-mode="backtest">Backtest</button>
+          <button class="mode-btn" data-mode="live">Live</button>
+        </div>
+      </div>
+    </header>
+
+    <div
+      class="session-strip"
+      id="session-strip"
+      aria-label="PH session killzones (UTC+8)"
+    >
+      <div class="session-strip-label">PH SESSIONS (UTC+8)</div>
+      <div class="session-track" id="session-track"></div>
+    </div>
+
+    <main class="layout">
+      <section class="chart-panel">
+        <div id="chart"></div>
+        <div id="chart-status" class="chart-status"></div>
+      </section>
+
+      <aside class="side-panel">
+        <div class="card" id="model-card">
+          <div class="card-title">Model</div>
+          <div class="metric-row">
+            <span>AUC (walk-forward avg)</span><span id="m-auc">—</span>
+          </div>
+          <div class="metric-row">
+            <span>F1 (walk-forward avg)</span><span id="m-f1">—</span>
+          </div>
+        </div>
+
+        <div class="card" id="backtest-card">
+          <div class="card-title">Backtest (test window)</div>
+          <div class="metric-row">
+            <span>Total return</span><span id="bt-return">—</span>
+          </div>
+          <div class="metric-row">
+            <span>Buy &amp; hold</span><span id="bt-bh">—</span>
+          </div>
+          <div class="metric-row">
+            <span>Excess</span><span id="bt-excess">—</span>
+          </div>
+          <div class="metric-row">
+            <span>Max drawdown</span><span id="bt-dd">—</span>
+          </div>
+          <div class="metric-row">
+            <span>Trades</span><span id="bt-trades">—</span>
+          </div>
+          <div class="metric-row">
+            <span>Win rate</span><span id="bt-winrate">—</span>
+          </div>
+        </div>
+
+        <div class="card" id="live-card" style="display: none">
+          <div class="card-title">Open Position</div>
+          <div id="live-position-body">
+            <div class="empty-state">
+              No open position for this pair right now.
+            </div>
+          </div>
+        </div>
+
+        <div class="card" id="trades-card">
+          <div class="card-title">Recent Closed Trades</div>
+          <div id="trades-list" class="trades-list">
+            <div class="empty-state">—</div>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <script src="{{ url_for('static', filename='main.js') }}"></script>
+  </body>
+</html>

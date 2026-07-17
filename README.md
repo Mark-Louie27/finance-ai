@@ -1,284 +1,187 @@
-# Finance AI Pipeline — Usage & Improvement Guide
+# Project Ferl
 
-A local, CPU-friendly pipeline for training, evaluating, retraining, and backtesting
-a direction-prediction model on financial time series (stocks, gold, forex, crypto —
-anything Yahoo Finance covers).
+Trains a per-pair LightGBM direction-classifier over your SMC/PH-session
+watchlist (forex majors + gold + top crypto), then scores today's bar into a
+manual-review watchlist. No auto-execution — signals only.
 
-**Read this first if you're new to the project**: this predicts direction (up/down)
-over a fixed horizon using technical indicators and gradient-boosted trees
-(LightGBM). It is a research/learning tool, not a proven trading system. Treat every
-result as a hypothesis to test, not a signal to trade on, until it survives months
-of honest forward testing.
+## Setup
 
----
-
-## 1. The four scripts and what each one does
-
-| Script              | Purpose                                                                                                       | When to run it                                                    |
-| ------------------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `train_local.py`    | Trains a new model from scratch on historical data                                                            | First time for a ticker, or when you want a clean restart         |
-| `evaluate_model.py` | Scores a saved model: accuracy, precision, recall, F1, AUC, confusion matrix, feature importance              | After every training/retraining run                               |
-| `backtest.py`       | Simulates trading with the model: equity curve, trade log, buy-and-hold comparison                            | After evaluation looks reasonable, before trusting a model at all |
-| `retrain_latest.py` | Re-trains an existing model on the freshest available data, with automatic backup and before/after comparison | Periodically (weekly/monthly), to keep a model current            |
-
-All four write to two shared folders:
-
-- `models/` — trained model files (`.pkl`), metadata (`.meta.json`), and backups
-- `data/` — feature data, fold scores, backtest logs, evaluation predictions, charts
-
----
-
-## 2. Setup (one time)
-
-```powershell
-python -m venv venv
-venv\Scripts\activate          # on Mac/Linux: source venv/bin/activate
+```bash
 pip install -r requirements.txt
 ```
 
-If you hit install errors, see the [Troubleshooting](#7-troubleshooting-issues-weve-actually-hit) section — the most common ones (numpy wheel mismatches, missing parquet engine) are already documented there with fixes baked into `requirements.txt`.
+## 1. Train (do this first, and re-run weekly/monthly to keep models fresh)
 
----
-
-## 3. The standard workflow, start to finish
-
-```powershell
-# 1. Train a first model
-python train_local.py --ticker SPY --n_splits 4 --test_size 120
-
-# 2. Evaluate it properly
-python evaluate_model.py --ticker SPY
-
-# 3. Backtest on the honest, unseen window
-python backtest.py --ticker SPY --window fresh
-
-# 4. Periodically, keep it current
-python retrain_latest.py --ticker SPY
-python evaluate_model.py --ticker SPY
-python backtest.py --ticker SPY --window fresh
+```bash
+python train_all.py
 ```
 
-Repeat this loop for every ticker you're interested in (`GC=F` for gold futures,
-`EURUSD=X` for forex, individual stock tickers, etc.).
+Trains every ticker in `config.py:UNIVERSE`. Each pair gets:
 
----
+- `models/{TICKER}_lgbm_v1.pkl` — the model
+- `models/{TICKER}_lgbm_v1.meta.json` — features used, walk-forward AUC, backtest stats
+- `data/{TICKER}_features.parquet` — the training data with all features
+- `data/{TICKER}_fold_scores.csv` — per-fold accuracy/AUC
+- `data/training_summary.csv` — one row per ticker, so you can see which pairs
+  actually have predictive edge (AUC meaningfully > 0.5) vs which don't yet.
 
-## 4. Reading the numbers — what actually matters
+Train a subset only:
 
-This is the part most people skip, and it's the most important section in this guide.
-
-### 4.1 AUC is the number to trust, not accuracy
-
-Financial data is usually class-imbalanced (e.g. SPY goes up more often than down
-over most windows). A model can hit 60% accuracy just by always guessing "up" —
-that's not skill. **`evaluate_model.py` prints a majority-class baseline
-specifically so you can check this.** If your model's accuracy isn't clearly above
-that baseline, ignore the accuracy number and look at ROC-AUC instead, which
-measures ranking quality independent of class balance.
-
-Rough calibration for AUC on financial direction prediction:
-
-- **~0.50** — no edge. This is the normal, expected result for a first pass with
-  a small technical-indicator feature set. Not a bug, not a failure — it's
-  information.
-- **0.52–0.57** — weak, possibly real signal. Worth investigating further, not
-  worth trading.
-- **0.58–0.65** — a genuine, modest edge by industry standards. Still needs to
-  survive costs, slippage, and forward testing before it means anything.
-- **0.65+** — either a real and unusually strong edge, or (more likely,
-  statistically) a leak, overfit, or lookahead bug somewhere. Be more suspicious
-  of a great result than a mediocre one — go looking for what's wrong before you
-  celebrate.
-
-### 4.2 Check fold-to-fold _consistency_, not just the average
-
-Look at `data/{ticker}_fold_scores.csv`. An average AUC of 0.55 built from folds
-of [0.54, 0.56, 0.55, 0.53, 0.56] is trustworthy. The same average built from
-[0.68, 0.42, 0.61, 0.38, 0.66] is not — that's a model that only works in some
-market regimes, which means it's fitting noise or a specific historical period,
-not a durable pattern.
-
-### 4.3 Beating buy-and-hold is the real bar
-
-`backtest.py` prints "excess vs buy & hold" for exactly this reason. A strategy
-that returns 8% while buy-and-hold returned 12% is not a working strategy, even
-though the total return number alone might look fine at a glance. Trading costs
-money (fees, slippage) every time you're wrong about direction — doing nothing
-is a genuinely strong baseline to beat, especially on assets that trend upward
-over time like broad equity indices.
-
-### 4.4 Feature importance tells you if the model is learning something sane
-
-Run `evaluate_model.py` and look at the importance list. Red flags:
-
-- One feature dominates (>50% of total importance) — usually means the model
-  found a shortcut rather than a real pattern, or that feature is leaking
-  information it shouldn't have.
-- Importance is roughly random / doesn't match any intuitive story — the model
-  may be fitting noise.
-
-Good sign: importance spread across a handful of related, explainable features
-(e.g. trend indicators like EMA ratio clustering near the top together).
-
----
-
-## 5. How to actually improve the model
-
-In rough order of expected value — try things earlier in this list before later
-ones, since they're more likely to matter and cheaper to test.
-
-### 5.1 Try different prediction horizons first
-
-```powershell
-python train_local.py --ticker SPY --horizon 1
-python train_local.py --ticker SPY --horizon 10
-python train_local.py --ticker SPY --horizon 20
+```bash
+python train_all.py --tickers EURUSD=X BTC-USD
 ```
 
-Some instruments show structure at very short horizons (1-3 days) and pure noise
-at 5-day horizons, or vice versa. This is a cheap experiment — always try it
-before touching features or hyperparameters.
+## 2. Generate today's signals
 
-### 5.2 Revisit labeling — binary up/down is a noisy target
-
-The current `add_labels()` in every script predicts "did price rise at all in
-N bars," which treats a +0.1% move identically to a +5% move. Two better
-alternatives to try, in order of implementation effort:
-
-- **Minimum-move threshold**: only label "up" if the forward return exceeds
-  some threshold (e.g. +0.5%), otherwise "flat/down." This filters out noise
-  around zero that the current binary split can't distinguish.
-- **Triple-barrier labeling**: define a profit target, a stop-loss, and a
-  time limit; label based on which barrier is hit first. This is much closer
-  to how you'd actually trade and tends to produce more learnable labels than
-  a fixed-horizon lookahead. (Ask me to implement this when you're ready — it's
-  a meaningful rewrite of `add_labels()`.)
-
-### 5.3 Feature engineering — quality over quantity
-
-With ~1200 rows of daily data, adding many more features increases overfitting
-risk faster than it adds signal. Better moves:
-
-- Add features that capture **regime** (e.g. realized volatility over different
-  windows, whether the market is trending vs. choppy) rather than more variations
-  of the same momentum indicators you already have.
-- Port your Pine Script indicator logic (liquidity swings, absorption bubbles)
-  into `add_features()` — domain-specific features you already understand and
-  trust are often more valuable than generic technical indicators everyone uses.
-- Try **removing** low-importance features rather than only adding new ones —
-  fewer, cleaner features often generalize better on small datasets.
-
-### 5.4 Try more/less training history
-
-```powershell
-python train_local.py --ticker SPY --period 3y
-python train_local.py --ticker SPY --period 10y
+```bash
+python generate_signals.py
 ```
 
-More history gives the model more to learn from, but very old data may reflect
-market conditions that no longer apply. There's no universally right answer —
-test both and compare AUC.
+Prints a ranked table (highest probability-up first) and saves the full
+report to `signals/signals_{timestamp}.csv`. Columns include the model's
+probability, RSI, EMA50 position, which PH session the bar falls in, and
+whether a liquidity sweep just fired — enough context to cross-check against
+your Pine Script indicators before deciding anything.
 
-### 5.5 Model comparison — CatBoost as a robustness check
+## Quant upgrade (v2)
 
-Once the feature/label setup is producing a real, stable edge, it's worth
-training a CatBoost model on the exact same features/folds and comparing.
-CatBoost's ordered-boosting approach sometimes generalizes better on small
-datasets with less tuning. This is a later-stage experiment — don't reach for
-it before steps 5.1–5.3 are exhausted.
+Three additions on top of v1, in the order you asked for:
 
-### 5.6 Hyperparameter tuning — last, not first
+1. **Triple-barrier labeling** (`labeling.py`) — replaces "up after N bars?"
+   with take-profit / stop-loss / time barriers sized off each pair's current
+   volatility (EWMA of returns). Matches how you'd actually exit a trade, and
+   fixes label-overlap leakage via `PurgedWalkForwardSplit`, which drops any
+   training sample whose outcome window bleeds into the test period.
+2. **Position sizing & risk** (`risk.py`) — every LONG/SHORT signal now comes
+   with a stop price, target price, payoff ratio, half-Kelly conviction
+   score, and a suggested size in base units, scaled to `ACCOUNT_EQUITY` and
+   `RISK_PCT_PER_TRADE` in `config.py`. **Set `ACCOUNT_EQUITY` to your real
+   balance before trusting the sizes.**
+3. **Ensemble + feature selection** (`modeling.py`) — each pair now trains a
+   LightGBM + Logistic Regression ensemble (averaged probabilities), with
+   features pre-pruned to the top-K most important (via `FEATURE_TOP_K`) using
+   only the earliest training fold, so selection itself can't leak future
+   information.
 
-Only tune `n_estimators`, `max_depth`, `learning_rate`, etc. once you already
-have a feature/label setup that shows a real, stable edge across folds.
-Tuning hyperparameters on a feature set with no signal just overfits noise more
-precisely — it will not create signal that isn't there.
+`meta.json` per pair now also stores `avg_fold_auc_lgbm` /
+`avg_fold_auc_logreg` / `avg_fold_auc_ensemble` and the full feature
+importance ranking, so you can see whether the ensemble is actually adding
+anything over either model alone for a given pair.
 
----
+## Dashboard (web frontend)
 
-## 6. Keeping a model current over time
+A local dashboard at `webapp/` — charts your pairs with
+[TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts),
+toggling between your historical backtest (with entry/exit markers) and your
+live paper trading position (entry/stop/target lines).
 
-```powershell
-python retrain_latest.py --ticker SPY
+```bash
+pip install -r requirements.txt   # now includes flask
+python webapp/app.py              # run from the project ROOT, not from webapp/
 ```
 
-This automatically:
+Then open **http://127.0.0.1:5000**.
 
-1. Backs up your current model to `models/backups/` (timestamped, never lost)
-2. Re-downloads data up through today
-3. Retrains using the same settings as before (unless you override them)
-4. Prints a before/after AUC comparison so you can see if the retrain helped
+- **Backtest mode** — replays the exact test-window backtest from
+  `backtests.py` (same window-alignment fix as the CLI), with gold "IN"
+  markers and green/red "OUT" markers showing each trade's return, plus a
+  stats card (return, drawdown, win rate, walk-forward AUC/F1).
+- **Live mode** — recent candles plus your current open paper position from
+  `paper_trading/portfolio.json`, with entry/stop/target drawn as price
+  lines, and your 10 most recent closed paper trades.
+- The strip under the top bar shows the PH session killzones (Asian/London/
+  NY) from `config.py:SESSIONS_PH` with a marker for the current time, so you
+  can eyeball whether a signal lines up with a session your SMC approach
+  cares about.
 
-A sensible cadence is weekly or monthly retraining — daily is usually overkill
-for a daily-bar model and just adds noise to the comparison.
+This reuses your real backend code directly (`backtests.py`,
+`portfolio.py`, `features.py`) — nothing here re-implements the pipeline, so
+what you see on the chart is exactly what the CLI tools computed.
 
-If a retrain comes back meaningfully worse (the script will warn you), restore
-the backup rather than keep the degraded version:
+## Paper trading
 
-```powershell
-copy models\backups\SPY_lgbm_v1_20260709_120000.pkl models\SPY_lgbm_v1.pkl
-copy models\backups\SPY_lgbm_v1_20260709_120000.meta.json models\SPY_lgbm_v1.meta.json
+Once you've trained models and reviewed the diagnostics, `paper_trade.py`
+simulates trading them with zero real money at risk — a persistent virtual
+portfolio that picks up where it left off each time you run it.
+
+```bash
+python paper_trade.py              # process every pair in UNIVERSE
+python paper_trade.py --tickers EURUSD=X BTC-USD
+python paper_trade.py --reset      # wipe state and start fresh
 ```
 
----
+Each run:
 
-## 7. Troubleshooting issues we've actually hit
+1. For every **open** position, walks every OHLC bar since entry to check
+   if the stop or target was actually touched — so even running this once a
+   day gets you a realistic exit price/time, not just "wherever price
+   happens to be when you next check."
+2. For every **flat** ticker, asks the model for today's signal and opens a
+   new paper position if it clears the threshold, sized via Kelly against
+   your **current paper equity** (not the static `ACCOUNT_EQUITY` in
+   `config.py`) — so compounding and drawdowns actually affect position size
+   over time, same as real trading would.
+3. Saves everything to `paper_trading/portfolio.json` — open positions,
+   closed trade log with real P&L, and an equity curve.
 
-**`AttributeError: 'tuple' object has no attribute 'lower'`**
-yfinance sometimes returns MultiIndex columns even for a single ticker. Already
-fixed in all scripts — if you see this again elsewhere, the fix is checking
-`isinstance(df.columns, pd.MultiIndex)` before flattening.
+**Run frequency:** daily is fine. Exits are checked bar-by-bar since entry,
+not just at the moment you run the script, so you won't miss a stop/target
+touch by running infrequently — you'll just react to new signals a bit
+slower. No need for hourly cron jobs unless you want faster reactions.
 
-**`KeyError: 'BBU_20_2.0'`**
-`pandas_ta`'s exact Bollinger Band column names vary by version. Already fixed
-by dynamically looking up columns starting with `BBU`/`BBL` instead of
-hardcoding the exact name.
+**Before trusting any of this with real money:** paper trading validates
+that your infrastructure works (does it open/close positions at the prices
+it says it will, does sizing behave sensibly) — it does NOT prove the
+underlying model has edge. Check `avg_fold_auc`/`avg_fold_f1` in `meta.json`
+and the diagnostics from `diagnose.py` first; a model with no real signal
+will "paper trade" without crashing just as easily as one that works.
 
-**`ImportError: cannot import name '_center' from 'numpy._core.umath'`**
-A numpy/scipy version mismatch, usually from installing packages that pull in
-incompatible numpy versions. Fix: `pip install --upgrade --force-reinstall numpy
-scipy scikit-learn`, then **restart the Python runtime/terminal** (numpy is
-loaded into memory once — reinstalling doesn't take effect until restart).
+## Model comparison + charts (v3)
 
-**`ValueError: Too many splits=5 for number of samples=... with test_size=...`**
-Not enough data for the requested number of folds. Already fixed — the script
-now auto-shrinks `test_size`/`n_splits` to fit whatever data is available and
-tells you what it changed.
+Two more additions, aimed at making this presentable if you're sharing it
+externally (e.g. posting for quant trading help):
 
-**`ImportError: Unable to find a usable engine; tried using: 'pyarrow'...`**
-Missing parquet library. Fixed by adding `pyarrow>=14.0` to `requirements.txt` —
-make sure you've re-run `pip install -r requirements.txt` after pulling the
-latest version of this file.
+1. **Real stacking, not averaging** (`modeling.py: StackedEnsembleModel`) —
+   three diverse base models (LightGBM, Random Forest, Logistic Regression)
+   feed into a meta-model (Logistic Regression) trained on their **out-of-fold**
+   predictions. The meta-model learns how much to trust each base model,
+   which is a genuine "combine many models into one decision model," not a
+   fixed 50/50 average.
+2. **Full metrics + charts** (`metrics.py`, `visualize.py`) — every fold now
+   reports accuracy, precision, recall, F1, AUC, and a confusion matrix (see
+   `data/{TICKER}_fold_scores.csv` and the `classification_report` field in
+   each `meta.json`). `train_all.py` also generates, per pair, under
+   `reports/{TICKER}/`:
+   - `roc_curve.png` — ROC for each base model + the stacked ensemble
+   - `precision_recall_curve.png`
+   - `confusion_matrix.png`
+   - `feature_importance.png`
+   - `equity_curve.png` — from the backtest
+   - `fold_metrics.png` — AUC/F1/precision/recall stability across folds
 
-**A ticker returns "possibly delisted; no price data found"**
-Yahoo Finance ticker formats are inconsistent and change without notice.
-Known-working formats: `SPY` (stocks/ETFs as-is), `GC=F` (gold futures),
-`EURUSD=X` (forex pairs). `XAUUSD=X` (gold spot) stopped working as of this
-writing — use `GC=F` instead for gold.
+   Plus one cross-pair chart: `reports/summary_dashboard.png` — a single
+   image comparing AUC/F1/return across every trained pair, useful as a
+   one-glance attachment if you're posting this for feedback or collaborators.
 
-**pip install hangs / "backtracking" / building numpy from source**
-Usually means your Python version is too new for the pinned package versions to
-have pre-built wheels available (this happened with Python 3.13 and an
-over-restrictive numpy pin). Check `python --version`; if you're on a very
-recent Python release, make sure `requirements.txt` doesn't pin numpy below the
-first version that supports your Python version. Use
-`pip install --only-binary=:all: -r requirements.txt` to force pip to fail fast
-instead of hanging if this happens again.
+   Skip chart generation for a faster run: `python train_all.py --no-charts`
 
----
+## Tuning notes
 
-## 8. Honest guardrails — read this before risking real money
+- **`config.py:UNIVERSE`** — add/remove pairs, change interval/period per pair.
+- **`config.py:HORIZON_BARS`** — how many bars ahead "up" is measured (default
+  8 bars on 1h data ≈ looking ~1 session ahead).
+- **`config.py:SIGNAL_THRESHOLD`** — probability cutoff for LONG/SHORT. Start
+  conservative (0.55+) and only loosen it after checking `training_summary.csv`
+  — a pair with AUC near 0.50 has no real edge regardless of threshold.
+- **Check `data/training_summary.csv` before trusting any pair.** AUC ≈ 0.5
+  means the model found no usable signal in these features for that pair —
+  that's a real, useful result telling you to leave it out of the watchlist,
+  not a bug to work around.
 
-- A model that hasn't beaten buy-and-hold in a `--window fresh` backtest has
-  not demonstrated an edge, regardless of how good the training AUC looked.
-- Backtests systematically overstate real performance — no backtest fully
-  captures slippage, partial fills, or the psychological difficulty of
-  following a system through a losing streak.
-- Before any real capital: paper trade the model via a broker's paper-trading
-  API (Alpaca's is free) for weeks to months. This is the step most people skip
-  and shouldn't.
-- If, after honest iteration, the model never shows a stable edge — that's a
-  normal, common outcome for retail technical-indicator models, not a personal
-  failure. The same pipeline skills (data engineering, feature engineering,
-  backtesting discipline) transfer directly to building analytics/forecasting
-  products, which is a more reliable path to income than beating the market.
+## What this is / isn't
+
+This is a decision-support tool: it turns your indicator + SMC-structure
+features into a probability score you review manually, same as you'd read an
+indicator on a chart. It is not a portfolio manager and doesn't place trades.
+Treat the probabilities the same way you'd treat any single indicator —
+confluence with your own analysis, not a signal to act on alone.
