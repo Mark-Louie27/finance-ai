@@ -55,7 +55,7 @@ VOL_SPAN = 50      # EWMA span (bars) for the volatility estimate
 FEATURE_TOP_K = 15  # keep only the top-K most important features (reduces overfitting)
 
 # --- Position sizing / risk (edit ACCOUNT_EQUITY to your real balance) ---
-ACCOUNT_EQUITY = 10.0     # placeholder — set to your actual account size
+ACCOUNT_EQUITY = 10000.0     # placeholder — set to your actual account size
 RISK_PCT_PER_TRADE = 0.01    # risk 1% of equity if the stop is hit
 KELLY_MULTIPLIER = 0.5       # half-Kelly (safer than full Kelly)
 KELLY_CAP = 0.25             # hard ceiling on the Kelly fraction regardless of edge
@@ -72,3 +72,26 @@ MODEL_DIR = "models"
 DATA_DIR = "data"
 SIGNALS_DIR = "signals"
 REPORTS_DIR = "reports"
+
+# --- Lower-timeframe entry universe (SMC-style: HTF bias + LTF entry) ---
+# 15m entries with a 1h higher-timeframe trend filter merged in as a bias
+# feature. yfinance caps 15m history at ~60 days, so this trains on much
+# less data than the 1h universe -- treat it as a starting point, not a
+# like-for-like comparison. Starts with a few pairs; expand once you see
+# whether this timeframe combo is worth the added noise from more bars.
+LTF_UNIVERSE = {
+    "EURUSD=X": {"period": "60d", "interval": "15m", "htf_interval": "1h", "htf_period": "730d"},
+    "GBPUSD=X": {"period": "60d", "interval": "15m", "htf_interval": "1h", "htf_period": "730d"},
+    "BTC-USD":  {"period": "60d", "interval": "15m", "htf_interval": "1h", "htf_period": "730d"},
+}
+
+# Horizon in BARS, scaled for the finer granularity: 8 bars * 15m = 2 hours
+# of real time (vs. HORIZON_BARS=8 * 1h = 8 hours on the main universe).
+# Same real-world lookahead intent, different bar count to express it.
+LTF_HORIZON_BARS = 8
+
+# Hysteresis band for backtest exits (see modeling.py/backtests.py docstrings):
+# exit only once probability drops below (threshold - EXIT_THRESHOLD_BUFFER),
+# not the instant it dips back under threshold. Matters MORE on lower
+# timeframes -- more bars means more chances for probability to flicker.
+EXIT_THRESHOLD_BUFFER = 0.05

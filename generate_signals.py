@@ -21,25 +21,27 @@ import joblib
 import pandas as pd
 
 from config import (
-    UNIVERSE, SIGNAL_THRESHOLD, MODEL_DIR, SIGNALS_DIR,
+    UNIVERSE, LTF_UNIVERSE, SIGNAL_THRESHOLD, MODEL_DIR, SIGNALS_DIR,
     PT_MULT, SL_MULT, VOL_SPAN, ACCOUNT_EQUITY, RISK_PCT_PER_TRADE,
     KELLY_MULTIPLIER, KELLY_CAP,
 )
-from features import fetch_data, add_features
+from features import fetch_data, add_features, compute_htf_bias, merge_htf_bias
 from labeling import get_daily_vol
 from risk import summarize_trade_plan
+from notify import send_telegram, format_signal_message
 
 # Needed so joblib can unpickle StackedEnsembleModel objects saved by modeling.py
 from modeling import StackedEnsembleModel  # noqa: F401
 
 
-def score_ticker(ticker: str, period: str, interval: str) -> dict:
-    safe_name = ticker.replace("=", "_")
+def score_ticker(ticker: str, period: str, interval: str, file_tag: str = "") -> dict:
+    safe_name = ticker.replace("=", "_") + file_tag
     model_path = os.path.join(MODEL_DIR, f"{safe_name}_lgbm_v1.pkl")
     meta_path = os.path.join(MODEL_DIR, f"{safe_name}_lgbm_v1.meta.json")
 
     if not os.path.exists(model_path):
-        return {"ticker": ticker, "error": "no trained model found — run train_all.py first"}
+        train_cmd = "train_ltf.py" if file_tag == "_ltf" else "train_all.py"
+        return {"ticker": ticker, "error": f"no trained model found — run {train_cmd} first"}
 
     model = joblib.load(model_path)
     with open(meta_path) as f:
@@ -50,6 +52,14 @@ def score_ticker(ticker: str, period: str, interval: str) -> dict:
 
     df = fetch_data(ticker, period="60d" if interval != "1d" else "1y", interval=interval)
     feat_df = add_features(df)
+
+    # If this model was trained with an HTF bias (train_ltf.py stores
+    # htf_interval/htf_period inside labeling_params), re-fetch and re-merge
+    # it here too -- the model expects htf_* columns to be present.
+    if lp.get("htf_interval"):
+        htf_raw = fetch_data(ticker, period=lp.get("htf_period", "730d"), interval=lp["htf_interval"])
+        htf_bias = compute_htf_bias(htf_raw)
+        feat_df = merge_htf_bias(feat_df, htf_bias)
 
     missing = [c for c in feature_cols if c not in feat_df.columns]
     if missing:
@@ -103,14 +113,22 @@ def score_ticker(ticker: str, period: str, interval: str) -> dict:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--tickers", nargs="*", default=None)
+    parser.add_argument("--tf", choices=["1h", "ltf"], default="1h",
+                         help="1h = config.UNIVERSE (default), ltf = config.LTF_UNIVERSE (15m + HTF bias)")
     args = parser.parse_args()
 
-    tickers = args.tickers if args.tickers else list(UNIVERSE.keys())
+    universe = LTF_UNIVERSE if args.tf == "ltf" else UNIVERSE
+    file_tag = "_ltf" if args.tf == "ltf" else ""
+
+    tickers = args.tickers if args.tickers else list(universe.keys())
     rows = []
     for ticker in tickers:
-        settings = UNIVERSE[ticker]
+        if ticker not in universe:
+            rows.append({"ticker": ticker, "error": f"not in {'LTF_UNIVERSE' if args.tf == 'ltf' else 'UNIVERSE'}"})
+            continue
+        settings = universe[ticker]
         try:
-            rows.append(score_ticker(ticker, settings["period"], settings["interval"]))
+            rows.append(score_ticker(ticker, settings["period"], settings["interval"], file_tag=file_tag))
         except Exception as e:
             rows.append({"ticker": ticker, "error": str(e)})
 
@@ -118,10 +136,10 @@ def main():
 
     os.makedirs(SIGNALS_DIR, exist_ok=True)
     ts = datetime.now(timezone.utc).astimezone().strftime("%Y%m%d_%H%M%S")
-    out_path = os.path.join(SIGNALS_DIR, f"signals_{ts}.csv")
+    out_path = os.path.join(SIGNALS_DIR, f"signals_{args.tf}_{ts}.csv")
     df.to_csv(out_path, index=False)
 
-    print(f"\nProject Ferl — Signal Report ({datetime.now().strftime('%Y-%m-%d %H:%M')})")
+    print(f"\nProject Ferl — Signal Report [{args.tf}]  ({datetime.now().strftime('%Y-%m-%d %H:%M')})")
     print(f"Account equity: {ACCOUNT_EQUITY}  |  Risk/trade: {RISK_PCT_PER_TRADE:.1%}  "
           f"|  Kelly: {KELLY_MULTIPLIER}x capped at {KELLY_CAP}")
     print("=" * 110)
@@ -133,6 +151,8 @@ def main():
                 "target_price", "kelly_fraction", "size_units", "risk_amount",
                 "session_london", "session_ny", "model_avg_auc"]
         print(tradeable[[c for c in cols if c in tradeable.columns]].to_string(index=False))
+        for _, row in tradeable.iterrows():
+            send_telegram(format_signal_message(row.to_dict()))
     else:
         print("No LONG/SHORT signals above threshold right now.")
 

@@ -38,6 +38,7 @@ window.addEventListener("resize", () => {
 
 let currentTicker = null;
 let currentMode = "backtest";
+let currentTf = "1h";
 let activePriceLines = [];
 
 function clearPriceLines() {
@@ -88,7 +89,7 @@ function renderSessionStrip() {
 // ---------------- Data loading ----------------
 
 async function loadTickers() {
-  const res = await fetch("/api/tickers");
+  const res = await fetch(`/api/tickers?tf=${currentTf}`);
   const tickers = await res.json();
   const select = document.getElementById("ticker-select");
   select.innerHTML = "";
@@ -99,14 +100,26 @@ async function loadTickers() {
     select.appendChild(opt);
   });
   if (tickers.length) {
-    currentTicker = tickers[0];
+    // Keep the current ticker selected if it exists in the new timeframe's
+    // universe (e.g. EURUSD=X exists in both 1h and LTF); otherwise fall
+    // back to the first ticker in the new list.
+    currentTicker = tickers.includes(currentTicker)
+      ? currentTicker
+      : tickers[0];
     select.value = currentTicker;
+  } else {
+    currentTicker = null;
   }
 }
 
 async function loadChart() {
-  if (!currentTicker) return;
-  statusEl.textContent = `Loading ${currentTicker} (${currentMode})...`;
+  if (!currentTicker) {
+    candleSeries.setData([]);
+    candleSeries.setMarkers([]);
+    statusEl.textContent = `No pairs trained yet for ${currentTf === "ltf" ? "the LTF universe" : "this timeframe"}.`;
+    return;
+  }
+  statusEl.textContent = `Loading ${currentTicker} (${currentMode}, ${currentTf})...`;
   clearPriceLines();
   candleSeries.setMarkers([]);
 
@@ -117,7 +130,7 @@ async function loadChart() {
 
   try {
     const res = await fetch(
-      `/api/${currentMode}/${encodeURIComponent(currentTicker)}`,
+      `/api/${currentMode}/${encodeURIComponent(currentTicker)}?tf=${currentTf}`,
     );
     const data = await res.json();
 
@@ -272,11 +285,23 @@ document.getElementById("ticker-select").addEventListener("change", (e) => {
   loadChart();
 });
 
+document.getElementById("tf-toggle").addEventListener("click", async (e) => {
+  const btn = e.target.closest(".mode-btn");
+  if (!btn) return;
+  document
+    .querySelectorAll("#tf-toggle .mode-btn")
+    .forEach((b) => b.classList.remove("active"));
+  btn.classList.add("active");
+  currentTf = btn.dataset.tf;
+  await loadTickers();
+  await loadChart();
+});
+
 document.getElementById("mode-toggle").addEventListener("click", (e) => {
   const btn = e.target.closest(".mode-btn");
   if (!btn) return;
   document
-    .querySelectorAll(".mode-btn")
+    .querySelectorAll("#mode-toggle .mode-btn")
     .forEach((b) => b.classList.remove("active"));
   btn.classList.add("active");
   currentMode = btn.dataset.mode;

@@ -66,8 +66,10 @@ class NoFreshDataError(Exception):
 # Artifact loading
 # ---------------------------------------------------------------------------
 
-def load_artifacts(ticker: str):
-    safe_name = ticker.replace("=", "_")
+def load_artifacts(ticker: str, file_tag: str = ""):
+    """file_tag="" loads the standard 1h model; file_tag="_ltf" loads the
+    lower-timeframe model saved by train_ltf.py for the same ticker."""
+    safe_name = ticker.replace("=", "_") + file_tag
     model_path = os.path.join(MODEL_DIR, f"{safe_name}_lgbm_v1.pkl")
     meta_path = os.path.join(MODEL_DIR, f"{safe_name}_lgbm_v1.meta.json")
     feat_path = os.path.join(DATA_DIR, f"{safe_name}_features.parquet")
@@ -167,10 +169,26 @@ def get_fresh_window(ticker: str, metadata: dict, feat_df: pd.DataFrame) -> pd.D
 # ---------------------------------------------------------------------------
 
 def run_backtest(bt_df: pd.DataFrame, model, feature_cols: list, threshold: float,
-                  fee: float, slippage: float, init_cash: float):
+                  fee: float, slippage: float, init_cash: float, exit_buffer: float = 0.05):
+    """HYSTERESIS on exit (see modeling.backtest() docstring for why): enters
+    at proba >= threshold, exits only once proba drops below
+    (threshold - exit_buffer) -- prevents whipsaw when probability is
+    oscillating right around the threshold."""
     bt = bt_df.copy()
     bt["proba"] = model.predict_proba(bt[feature_cols])[:, 1]
-    bt["position"] = (bt["proba"] > threshold).astype(int)
+
+    exit_thresh = threshold - exit_buffer
+    proba_vals = bt["proba"].values
+    positions = np.zeros(len(bt), dtype=int)
+    current = 0
+    for i in range(len(bt)):
+        p = proba_vals[i]
+        if current == 0 and p >= threshold:
+            current = 1
+        elif current == 1 and p < exit_thresh:
+            current = 0
+        positions[i] = current
+    bt["position"] = positions
     bt["position_change"] = bt["position"].diff().fillna(bt["position"].iloc[0])
 
     trade_cost = fee + slippage
@@ -304,6 +322,9 @@ def main():
     parser.add_argument("--fee", type=float, default=0.001)
     parser.add_argument("--slippage", type=float, default=0.0005)
     parser.add_argument("--init_cash", type=float, default=10000.0)
+    parser.add_argument("--exit_buffer", type=float, default=0.05,
+                         help="Hysteresis band: exit only when proba drops below "
+                              "(threshold - exit_buffer), not the instant it dips under threshold")
     args = parser.parse_args()
 
     model, metadata, feat_df, scores_df = load_artifacts(args.ticker)
@@ -324,6 +345,7 @@ def main():
     bt, trades_df, stats = run_backtest(
         bt_input, model, feature_cols, threshold,
         fee=args.fee, slippage=args.slippage, init_cash=args.init_cash,
+        exit_buffer=args.exit_buffer,
     )
     print_stats(args.ticker, args.window, stats, len(bt_input))
 

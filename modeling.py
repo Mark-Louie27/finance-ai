@@ -192,11 +192,31 @@ def train_walk_forward(df: pd.DataFrame, n_splits: int = 5, test_size: int = Non
 
 
 def backtest(df: pd.DataFrame, model, feature_cols: list, threshold: float = 0.55,
-             fee: float = 0.001, slippage: float = 0.0005, init_cash: float = 10000.0):
+             exit_buffer: float = 0.05, fee: float = 0.001, slippage: float = 0.0005,
+             init_cash: float = 10000.0):
+    """Long-only backtest with HYSTERESIS on exit: enters at proba >= threshold,
+    but only exits once proba drops below (threshold - exit_buffer), not the
+    instant it dips back under threshold. Without this, a probability that's
+    oscillating right around the threshold (which is exactly what AUC~0.5
+    looks like) causes constant open/close whipsaw -- each round trip pays
+    fee+slippage twice, which is why win rates can come out far BELOW what
+    even a coin-flip signal should produce."""
     bt = df.copy()
     bt["proba"] = model.predict_proba(bt[feature_cols])[:, 1]
-    bt["position"] = (bt["proba"] > threshold).astype(int)
-    bt["position_change"] = bt["position"].diff().fillna(0)
+
+    exit_thresh = threshold - exit_buffer
+    proba_vals = bt["proba"].values
+    positions = np.zeros(len(bt), dtype=int)
+    current = 0
+    for i in range(len(bt)):
+        p = proba_vals[i]
+        if current == 0 and p >= threshold:
+            current = 1
+        elif current == 1 and p < exit_thresh:
+            current = 0
+        positions[i] = current
+    bt["position"] = positions
+    bt["position_change"] = bt["position"].diff().fillna(bt["position"].iloc[0])
     trade_cost = fee + slippage
 
     bt["strategy_return"] = bt["position"].shift(1).fillna(0) * bt["close"].pct_change()
@@ -226,8 +246,13 @@ def save_artifacts(ticker: str, model, feat_df: pd.DataFrame, scores_df: pd.Data
                     feature_cols: list, importances: pd.Series, horizon: int, period: str,
                     interval: str, n_splits: int, threshold: float, backtest_stats: dict,
                     model_dir: str, data_dir: str, labeling_params: dict,
-                    classification_report: str = "", labeled_data_end=None):
-    safe_name = ticker.replace("=", "_")
+                    classification_report: str = "", labeled_data_end=None, file_tag: str = ""):
+    """file_tag lets a caller (e.g. train_ltf.py) save under a distinct
+    filename (e.g. "EURUSD_X_ltf_...") without changing the "ticker" field
+    stored in metadata, which downstream tools (backtests.py, generate_signals.py)
+    need to be the REAL ticker for re-fetching data. Default "" preserves
+    existing filenames exactly, so this is backward compatible."""
+    safe_name = ticker.replace("=", "_") + file_tag
     os.makedirs(model_dir, exist_ok=True)
     os.makedirs(data_dir, exist_ok=True)
 

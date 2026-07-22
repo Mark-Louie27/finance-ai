@@ -141,6 +141,32 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def compute_htf_bias(htf_df: pd.DataFrame) -> pd.DataFrame:
+    """Lightweight TREND-ONLY feature set computed on a HIGHER timeframe
+    (e.g. 1h), meant to be merged onto a lower-timeframe entry dataframe
+    (e.g. 15m) as a trend filter/bias -- this is the standard SMC
+    multi-timeframe structure: HTF gives directional context, LTF gives
+    entry timing. Not a full feature set -- add_features() already covers
+    that on the entry timeframe itself."""
+    df = htf_df.copy()
+    df["htf_ema_20"] = ta.ema(df["close"], length=20)
+    df["htf_ema_50"] = ta.ema(df["close"], length=50)
+    df["htf_ema_ratio"] = df["htf_ema_20"] / df["htf_ema_50"]
+    df["htf_above_ema50"] = (df["close"] > df["htf_ema_50"]).astype(int)
+    df["htf_rsi_14"] = ta.rsi(df["close"], length=14)
+    return df[["htf_ema_ratio", "htf_above_ema50", "htf_rsi_14"]].dropna()
+
+
+def merge_htf_bias(ltf_df: pd.DataFrame, htf_bias_df: pd.DataFrame) -> pd.DataFrame:
+    """As-of merge: each LTF bar gets the most recent COMPLETED HTF bar's
+    bias. direction='backward' is what prevents lookahead -- an LTF bar at
+    09:14 merges with the 1h bar that closed at 09:00, never a future one."""
+    ltf_sorted = ltf_df.sort_index()
+    htf_sorted = htf_bias_df.sort_index()
+    merged = pd.merge_asof(ltf_sorted, htf_sorted, left_index=True, right_index=True, direction="backward")
+    return merged.dropna()
+
+
 def add_labels(df: pd.DataFrame, horizon: int) -> pd.DataFrame:
     print(f"[labels] horizon={horizon} bars ...")
     df = df.copy()

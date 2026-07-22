@@ -1,0 +1,4 @@
+ticker,bar_time_ph,bar_time_iso,signal,proba_up,close,direction,entry_price,stop_price,target_price,payoff_ratio,kelly_fraction,risk_amount,size_units,rsi_14,session_london,session_ny,liquidity_sweep_up,liquidity_sweep_down,model_avg_auc
+EURUSD=X,2026-07-22 09:15 PST,2026-07-22T09:15:00+08:00,LONG,0.86,1.14064,LONG,1.14064,1.14014,1.14114,1.0,0.25,25.0,49643.5258,50.2,0,0,0,0,0.674
+GBPUSD=X,2026-07-22 09:15 PST,2026-07-22T09:15:00+08:00,LONG,0.6115,1.33842,LONG,1.33842,1.33758,1.33926,1.0,0.1115,11.15,13214.1052,54.2,0,0,0,0,0.529
+BTC-USD,2026-07-22 09:15 PST,2026-07-22T09:15:00+08:00,SHORT,0.3277,66322.54688,SHORT,66322.54688,66516.81898,66128.27477,1.0,0.1723,17.23,0.0887,45.1,0,0,0,0,0.617

@@ -24,11 +24,11 @@ import sys
 # resolve the same way they do for train_all.py / paper_trade.py).
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from flask import Flask, jsonify, render_template
+from flask import Flask, jsonify, render_template, request
 
 import pandas as pd
 
-from config import UNIVERSE, ACCOUNT_EQUITY
+from config import UNIVERSE, LTF_UNIVERSE, ACCOUNT_EQUITY
 from features import fetch_data
 from backtests import load_artifacts, get_test_window, run_backtest
 from portfolio import load_state
@@ -36,6 +36,14 @@ from portfolio import load_state
 STATE_PATH = "paper_trading/portfolio.json"
 
 app = Flask(__name__)
+
+
+def universe_for(tf: str) -> dict:
+    return LTF_UNIVERSE if tf == "ltf" else UNIVERSE
+
+
+def file_tag_for(tf: str) -> str:
+    return "_ltf" if tf == "ltf" else ""
 
 
 def to_jsonable(value):
@@ -63,18 +71,22 @@ def index():
 
 @app.route("/api/tickers")
 def api_tickers():
-    return jsonify(list(UNIVERSE.keys()))
+    tf = request.args.get("tf", "1h")
+    return jsonify(list(universe_for(tf).keys()))
 
 
 @app.route("/api/backtest/<ticker>")
 def api_backtest(ticker):
-    if ticker not in UNIVERSE:
-        return jsonify({"error": f"{ticker} not in UNIVERSE"}), 404
+    tf = request.args.get("tf", "1h")
+    universe = universe_for(tf)
+    if ticker not in universe:
+        return jsonify({"error": f"{ticker} not in {'LTF_UNIVERSE' if tf == 'ltf' else 'UNIVERSE'}"}), 404
     try:
-        model, metadata, feat_df, scores_df = load_artifacts(ticker)
+        model, metadata, feat_df, scores_df = load_artifacts(ticker, file_tag=file_tag_for(tf))
     except FileNotFoundError:
-        return jsonify({"error": f"{ticker} hasn't been trained yet -- "
-                                  f"run `python train_all.py --tickers {ticker}`"}), 404
+        train_cmd = "train_ltf.py" if tf == "ltf" else "train_all.py"
+        return jsonify({"error": f"{ticker} ({tf}) hasn't been trained yet -- "
+                                  f"run `python {train_cmd} --tickers {ticker}`"}), 404
     except ValueError as e:
         return jsonify({"error": str(e)}), 500
 
@@ -109,6 +121,7 @@ def api_backtest(ticker):
 
     return jsonify({
         "ticker": ticker,
+        "timeframe": tf,
         "candles": candles_from_df(bt),
         "markers": markers,
         "stats": {k: to_jsonable(v) for k, v in stats.items()},
@@ -120,28 +133,37 @@ def api_backtest(ticker):
 
 @app.route("/api/live/<ticker>")
 def api_live(ticker):
-    if ticker not in UNIVERSE:
-        return jsonify({"error": f"{ticker} not in UNIVERSE"}), 404
-    settings = UNIVERSE[ticker]
+    tf = request.args.get("tf", "1h")
+    universe = universe_for(tf)
+    if ticker not in universe:
+        return jsonify({"error": f"{ticker} not in {'LTF_UNIVERSE' if tf == 'ltf' else 'UNIVERSE'}"}), 404
+    settings = universe[ticker]
 
     try:
-        # Short lookback -- this is for the chart's visible window, not training
-        lookback = "14d" if settings["interval"] != "1d" else "6mo"
+        lookback = "5d" if settings["interval"] not in ("1d",) and tf == "ltf" else (
+            "14d" if settings["interval"] != "1d" else "6mo"
+        )
         df = fetch_data(ticker, period=lookback, interval=settings["interval"])
     except Exception as e:
         return jsonify({"error": f"couldn't fetch live data: {e}"}), 502
 
-    state = load_state(STATE_PATH, ACCOUNT_EQUITY)
-    position = state["positions"].get(ticker)
-    closed_trades = [t for t in state["closed_trades"] if t["ticker"] == ticker]
+    if tf == "ltf":
+        # paper_trade.py only trades the 1h UNIVERSE right now -- LTF has no
+        # live positions to show yet. Candles still render; position is just None.
+        position, closed_trades, account_cash = None, [], None
+    else:
+        state = load_state(STATE_PATH, ACCOUNT_EQUITY)
+        position = state["positions"].get(ticker)
+        closed_trades = [t for t in state["closed_trades"] if t["ticker"] == ticker][-10:]
+        account_cash = state.get("cash")
 
     return jsonify({
         "ticker": ticker,
+        "timeframe": tf,
         "candles": candles_from_df(df.tail(300)),
         "position": position,
-        "closed_trades": closed_trades[-10:],  # most recent 10
-        "account_cash": state.get("cash"),
-        "starting_equity": state.get("starting_equity"),
+        "closed_trades": closed_trades,
+        "account_cash": account_cash,
     })
 
 

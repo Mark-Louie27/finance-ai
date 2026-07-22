@@ -136,6 +136,86 @@ underlying model has edge. Check `avg_fold_auc`/`avg_fold_f1` in `meta.json`
 and the diagnostics from `diagnose.py` first; a model with no real signal
 will "paper trade" without crashing just as easily as one that works.
 
+## Automation: Telegram alerts + scheduled retraining
+
+**One-time setup:**
+
+1. Message `@BotFather` on Telegram → `/newbot` → follow prompts → copy the
+   bot token.
+2. Message your new bot anything, then visit
+   `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates` in a browser — find
+   `"chat":{"id": ...}` in the response, that's your chat ID.
+3. Copy `secrets_local.example.py` → `secrets_local.py`, fill in both
+   values. **Add `secrets_local.py` to your `.gitignore`** — it's your real
+   bot token, never share/commit it (this is why it's a separate file from
+   `config.py`).
+
+**What sends alerts automatically, once configured:**
+
+- `generate_signals.py` — one Telegram message per LONG/SHORT signal found
+- `paper_trade.py` — one message when a paper position opens, another when
+  it closes (with real net P&L)
+- `notify_weekly_summary.py` — one consolidated message after a retrain:
+  AUC/F1 per pair (✅ ≥0.55, 〰️ 0.52-0.55, ❌ below), and how many pairs beat
+  buy-and-hold in the backtest
+
+If `secrets_local.py` isn't set up yet, every alert call just prints a
+skip message and returns `False` — nothing crashes, alerts just don't send.
+
+**Scheduled automation (Windows Task Scheduler):**
+
+- `run_weekly_retrain.bat` — runs `train_all.py` → `backtest_all.py` →
+  `notify_weekly_summary.py`, logs to `logs\train.log` / `logs\backtest.log`
+- `run_daily_paper_trade.bat` — runs `paper_trade.py`, logs to
+  `logs\paper_trade.log`
+
+Set each one up as a Basic Task in Task Scheduler (weekly / daily trigger,
+action = run the `.bat` file) — full instructions are in the comments at
+the top of each `.bat` file.
+
+## Lower timeframe entries + exit hysteresis fix
+
+Two related additions after a real backtest (GBPUSD/EURUSD) showed a
+concrete failure pattern: win rate far BELOW what AUC~0.50 alone should
+produce (0-5.6% instead of ~50%), caused by trade whipsaw.
+
+**Root cause:** exit used the SAME threshold as entry, so a probability
+oscillating right around 0.55 caused constant open/close cycles, each
+paying `fee+slippage` twice. Verified via synthetic test: a flickering
+signal produced 108 trades / -15.04% under the old logic vs. **17 trades /
+-1.95%** with the fix — 84% fewer trades, same underlying (lack of) edge.
+
+**Fix — exit hysteresis** (`modeling.py`, `backtests.py`): position now
+exits only once probability drops below `threshold - EXIT_THRESHOLD_BUFFER`
+(default buffer 0.05), not the instant it dips back under threshold.
+Requires genuine reversal, not noise. Tune via `--exit_buffer` on
+`backtests.py`/`backtest_all.py`, or `EXIT_THRESHOLD_BUFFER` in `config.py`
+for `train_all.py`/`train_ltf.py`.
+
+**Lower timeframe universe** (`train_ltf.py`, `config.LTF_UNIVERSE`) — 15m
+entry bars with a 1h higher-timeframe trend bias merged in
+(`htf_ema_ratio`, `htf_above_ema50`, `htf_rsi_14`), matching the standard
+SMC multi-timeframe structure: HTF gives directional context, LTF gives
+entry timing. The merge uses `pd.merge_asof(..., direction="backward")` —
+verified via direct lookahead test that each 15m bar only ever sees the
+most recent COMPLETED 1h bar, never a future one.
+
+```bash
+python train_ltf.py                    # trains config.LTF_UNIVERSE (EURUSD, GBPUSD, BTC to start)
+python train_ltf.py --tickers EURUSD=X
+```
+
+Saves under a `_ltf` filename tag (`models/EURUSD_X_ltf_lgbm_v1.pkl`) so it
+never collides with your existing 1h models for the same ticker.
+
+**Scope boundary — not yet wired up:** `generate_signals.py`,
+`paper_trade.py`, and the web dashboard only know about the 1h universe
+right now. `train_ltf.py` and its models are a standalone starting point —
+extending the rest of the pipeline to also serve LTF signals is a
+reasonable next step once `train_ltf.py`'s results look worth pursuing
+(smaller `--tickers` list to start, since 15m history is capped at ~60 days
+by yfinance — much less data than the 1h universe gets).
+
 ## Model comparison + charts (v3)
 
 Two more additions, aimed at making this presentable if you're sharing it
