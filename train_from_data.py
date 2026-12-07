@@ -78,7 +78,9 @@ def train_one(
         backtest_stats=backtest_stats, model_dir=MODEL_DIR, data_dir=DATA_DIR,
         labeling_params={"pt_mult": PT_MULT, "sl_mult": SL_MULT, "vol_span": VOL_SPAN},
         classification_report=last_eval["classification_report"],
-        labeled_data_end=labeled.index.max(), file_tag=f"_{interval.replace(' ', '')}",
+        labeled_data_end=labeled.index.max(),
+        file_tag="" if interval == "1h" else f"_{interval.replace(' ', '')}",
+        market_type=market_type,
     )
 
     if make_charts:
