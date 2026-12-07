@@ -1,4 +1,4 @@
-"""Persistent forecast ledger and out-of-sample evaluation for Project FERL."""
+"""Persistent, triple-barrier-aligned forecast ledger for Project FERL."""
 from __future__ import annotations
 
 import math
@@ -36,11 +36,14 @@ def _connect(store_path: str) -> sqlite3.Connection:
             horizon TEXT NOT NULL,
             reference_price REAL NOT NULL,
             probability_up REAL NOT NULL,
+            stop_dist_pct REAL NOT NULL,
+            tp_dist_pct REAL NOT NULL,
             status TEXT NOT NULL DEFAULT 'pending',
             resolved_at TEXT,
             actual_price REAL,
             actual_return REAL,
-            actual_direction TEXT,
+            outcome_label INTEGER,
+            barrier_touched TEXT,
             created_at TEXT NOT NULL,
             UNIQUE(ticker, model_version, forecast_at, horizon)
         )
@@ -74,22 +77,31 @@ def record_forecast(
     horizon,
     probability_up: float,
     reference_price: float,
+    stop_dist_pct: float,
+    tp_dist_pct: float,
     model_version: str = "unknown",
     store_path: str = DEFAULT_STORE,
 ) -> str:
-    """Persist one forecast and return its stable ID.
+    """Persist one forecast and its ex-ante barrier distances.
 
-    Duplicate runs for the same ticker/model/candle/horizon are idempotent.
-    Horizon accepts a pandas Timedelta-compatible value such as '8h'.
+    Probability class 1 means the upper triple barrier is reached (or the
+    vertical-barrier close is positive), matching labeling.py. Duplicate
+    signal-generation runs for the same candle/model/horizon are idempotent.
     """
     if not ticker or not model_version:
         raise ValueError("ticker and model_version must be non-empty")
     probability_up = float(probability_up)
     reference_price = float(reference_price)
+    stop_dist_pct = float(stop_dist_pct)
+    tp_dist_pct = float(tp_dist_pct)
     if not math.isfinite(probability_up) or not 0 <= probability_up <= 1:
         raise ValueError("probability_up must be finite and between 0 and 1")
     if not math.isfinite(reference_price) or reference_price <= 0:
         raise ValueError("reference_price must be finite and positive")
+    if not math.isfinite(stop_dist_pct) or not 0 < stop_dist_pct < 1:
+        raise ValueError("stop_dist_pct must be finite and between 0 and 1")
+    if not math.isfinite(tp_dist_pct) or not 0 < tp_dist_pct:
+        raise ValueError("tp_dist_pct must be finite and positive")
 
     start = _utc_timestamp(forecast_at)
     duration = pd.Timedelta(horizon)
@@ -103,12 +115,14 @@ def record_forecast(
         connection.execute(
             """INSERT OR IGNORE INTO forecasts (
                 forecast_id, ticker, model_version, forecast_at, target_at,
-                horizon, reference_price, probability_up, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                horizon, reference_price, probability_up, stop_dist_pct,
+                tp_dist_pct, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 forecast_id, ticker, model_version, start.isoformat(),
                 target.isoformat(), horizon_text, reference_price,
-                probability_up, datetime.now(timezone.utc).isoformat(),
+                probability_up, stop_dist_pct, tp_dist_pct,
+                datetime.now(timezone.utc).isoformat(),
             ),
         )
         row = connection.execute(
@@ -125,25 +139,29 @@ def resolve_due_forecasts(
     as_of=None,
     store_path: str = DEFAULT_STORE,
 ) -> int:
-    """Resolve due forecasts at the first observed close at/after target time."""
-    if "close" not in price_df.columns:
-        raise ValueError("price_df must contain a close column")
+    """Resolve with labeling.py's OHLC barrier/gap rules at or before as_of."""
+    required = {"open", "high", "low", "close"}
+    missing = required.difference(price_df.columns)
+    if missing:
+        raise ValueError(f"price_df is missing OHLC columns: {sorted(missing)}")
     if not isinstance(price_df.index, pd.DatetimeIndex):
         raise ValueError("price_df must have a DatetimeIndex")
     if price_df.index.tz is None:
         raise ValueError("price_df index must be timezone-aware")
     if not price_df.index.is_monotonic_increasing or price_df.index.has_duplicates:
         raise ValueError("price_df index must be sorted and unique")
-    closes = price_df["close"].to_numpy(dtype=float)
-    if not np.isfinite(closes).all() or (closes <= 0).any():
-        raise ValueError("close prices must be finite and positive")
+    ohlc = price_df[["open", "high", "low", "close"]].to_numpy(dtype=float)
+    if not np.isfinite(ohlc).all() or (ohlc <= 0).any():
+        raise ValueError("OHLC prices must be finite and positive")
+    opens, highs, lows, closes = ohlc.T
 
     index = price_df.index.tz_convert("UTC")
     cutoff = _utc_timestamp(as_of) if as_of is not None else index.max()
     resolved = 0
     with _connect(store_path) as connection:
         pending = connection.execute(
-            """SELECT forecast_id, target_at, reference_price
+            """SELECT forecast_id, forecast_at, target_at, reference_price,
+                      stop_dist_pct, tp_dist_pct
                FROM forecasts
                WHERE ticker=? AND status='pending' AND target_at<=?
                ORDER BY target_at""",
@@ -151,22 +169,53 @@ def resolve_due_forecasts(
         ).fetchall()
 
         for forecast in pending:
+            start = _utc_timestamp(forecast["forecast_at"])
             target = _utc_timestamp(forecast["target_at"])
-            position = int(index.searchsorted(target, side="left"))
-            if position >= len(index) or index[position] > cutoff:
+            start_pos = int(index.searchsorted(start, side="right"))
+            end_pos = int(index.searchsorted(target, side="left"))
+            if end_pos >= len(index) or index[end_pos] > cutoff or start_pos > end_pos:
                 continue
-            actual_price = float(closes[position])
-            reference_price = float(forecast["reference_price"])
-            actual_return = actual_price / reference_price - 1
-            direction = "UP" if actual_return > 0 else "DOWN" if actual_return < 0 else "FLAT"
+
+            reference = float(forecast["reference_price"])
+            upper = reference * (1 + float(forecast["tp_dist_pct"]))
+            lower = reference * (1 - float(forecast["stop_dist_pct"]))
+            outcome = None
+            barrier_touched = "vertical"
+            exit_price = float(closes[end_pos])
+
+            for j in range(start_pos, end_pos + 1):
+                if opens[j] >= upper:
+                    outcome, barrier_touched, exit_price = 1, "upper", float(opens[j])
+                    break
+                if opens[j] <= lower:
+                    outcome, barrier_touched, exit_price = 0, "lower", float(opens[j])
+                    break
+                hit_upper = highs[j] >= upper
+                hit_lower = lows[j] <= lower
+                if hit_upper and hit_lower:
+                    outcome, barrier_touched = 0, "both_stop_first"
+                    exit_price = min(float(opens[j]), lower)
+                    break
+                if hit_lower:
+                    outcome, barrier_touched = 0, "lower"
+                    exit_price = min(float(opens[j]), lower)
+                    break
+                if hit_upper:
+                    outcome, barrier_touched = 1, "upper"
+                    exit_price = max(float(opens[j]), upper)
+                    break
+            if outcome is None:
+                outcome = int(closes[end_pos] > reference)
+
+            actual_return = exit_price / reference - 1
             cursor = connection.execute(
                 """UPDATE forecasts
                    SET status='resolved', resolved_at=?, actual_price=?,
-                       actual_return=?, actual_direction=?
+                       actual_return=?, outcome_label=?, barrier_touched=?
                    WHERE forecast_id=? AND status='pending'""",
                 (
-                    index[position].isoformat(), actual_price, actual_return,
-                    direction, forecast["forecast_id"],
+                    index[end_pos].isoformat(), exit_price, actual_return,
+                    outcome, barrier_touched, forecast["forecast_id"],
                 ),
             )
             resolved += cursor.rowcount
@@ -178,10 +227,7 @@ def evaluate_forecasts(
     model_version: str | None = None,
     store_path: str = DEFAULT_STORE,
 ) -> dict:
-    """Return directional accuracy, Brier score and log loss for resolved rows.
-
-    Flat outcomes are reported separately and excluded from binary metrics.
-    """
+    """Return metrics against the same binary target definition as labeling.py."""
     clauses = ["status='resolved'"]
     params = []
     if ticker is not None:
@@ -193,31 +239,32 @@ def evaluate_forecasts(
 
     with _connect(store_path) as connection:
         rows = connection.execute(
-            "SELECT probability_up, actual_direction, actual_return "
+            "SELECT probability_up, outcome_label, actual_return, barrier_touched "
             "FROM forecasts WHERE " + " AND ".join(clauses),
             params,
         ).fetchall()
 
-    flat_count = sum(row["actual_direction"] == "FLAT" for row in rows)
-    directional = [row for row in rows if row["actual_direction"] in ("UP", "DOWN")]
-    if not directional:
+    if not rows:
         return {
-            "n_resolved": len(rows), "n_directional": 0, "n_flat": flat_count,
-            "directional_accuracy": None, "brier_score": None,
-            "log_loss": None, "mean_actual_return": None,
+            "n_resolved": 0, "directional_accuracy": None,
+            "brier_score": None, "log_loss": None,
+            "mean_actual_return": None, "barrier_counts": {},
         }
 
-    probabilities = np.asarray([row["probability_up"] for row in directional], dtype=float)
-    actual = np.asarray([row["actual_direction"] == "UP" for row in directional], dtype=int)
+    probabilities = np.asarray([row["probability_up"] for row in rows], dtype=float)
+    actual = np.asarray([row["outcome_label"] for row in rows], dtype=int)
     safe = np.clip(probabilities, 1e-7, 1 - 1e-7)
     predicted = probabilities >= 0.5
-    returns = np.asarray([row["actual_return"] for row in directional], dtype=float)
+    returns = np.asarray([row["actual_return"] for row in rows], dtype=float)
+    barrier_counts = {}
+    for row in rows:
+        name = row["barrier_touched"]
+        barrier_counts[name] = barrier_counts.get(name, 0) + 1
     return {
         "n_resolved": len(rows),
-        "n_directional": len(directional),
-        "n_flat": flat_count,
         "directional_accuracy": float(np.mean(predicted == actual)),
         "brier_score": float(np.mean((probabilities - actual) ** 2)),
         "log_loss": float(-np.mean(actual * np.log(safe) + (1 - actual) * np.log(1 - safe))),
         "mean_actual_return": float(np.mean(returns)),
+        "barrier_counts": barrier_counts,
     }
