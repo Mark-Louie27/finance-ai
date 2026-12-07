@@ -26,7 +26,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
 from labeling import PurgedWalkForwardSplit
-from metrics import compute_metrics, classification_report_str
+from metrics import compute_metrics, classification_report_str, annualization_periods
 
 EXCLUDE_COLS = [
     "open", "high", "low", "close", "volume", "target", "fwd_return",
@@ -227,7 +227,8 @@ def train_walk_forward(df: pd.DataFrame, n_splits: int = 5, test_size: int = Non
 
 def backtest(df: pd.DataFrame, model, feature_cols: list, threshold: float = 0.55,
              exit_buffer: float = 0.05, fee: float = 0.001, slippage: float = 0.0005,
-             init_cash: float = 10000.0):
+             init_cash: float = 10000.0, interval: str = "1h",
+             market_type: str = "fx"):
     """Long-only backtest with HYSTERESIS on exit: enters at proba >= threshold,
     but only exits once proba drops below (threshold - exit_buffer), not the
     instant it dips back under threshold. Without this, a probability that's
@@ -264,7 +265,7 @@ def backtest(df: pd.DataFrame, model, feature_cols: list, threshold: float = 0.5
     max_drawdown = drawdown.min()
 
     daily_ret = bt["strategy_return"]
-    periods_per_year = 252 * 24 if len(bt) > 3000 else 252
+    periods_per_year = annualization_periods(interval, market_type)
     sharpe = (daily_ret.mean() / daily_ret.std() * np.sqrt(periods_per_year)) if daily_ret.std() > 0 else 0.0
 
     print(f"[backtest] return={total_return:.2%}  trades={n_trades}  "
@@ -301,6 +302,7 @@ def save_artifacts(ticker: str, model, feat_df: pd.DataFrame, scores_df: pd.Data
 
     metadata = {
         "ticker": ticker, "horizon": horizon, "period": period, "interval": interval,
+        "market_type": "crypto" if ticker.upper().endswith("-USD") else "fx",
         "n_splits": n_splits, "threshold": threshold, "feature_cols": feature_cols,
         "feature_importances": importances.to_dict(),
         "avg_fold_auc": float(scores_df["auc"].mean()),
