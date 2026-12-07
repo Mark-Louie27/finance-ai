@@ -288,3 +288,18 @@ python collect_data.py news --query '"Federal Reserve" OR inflation OR gold' --t
 The default SQLite store is `data/ferl_market.sqlite3`. Use `--db path/to/file.sqlite3` before the subcommand to select another file. Repeated imports upsert by provider-specific natural keys and ingestion attempts are logged.
 
 See [FERL Data Foundation documentation](docs/FERL_DATA_FOUNDATION.md) for API setup, examples, schema, and data-quality limitations. The collectors do not run automatically yet; scheduling, point-in-time macroeconomic vintages, raw payload archiving, and sentiment analysis remain future work.
+
+### Collect and train from your own local datasets
+
+```bash
+# Download all configured market symbols
+python collect_universe.py --markets
+
+# Check stored data coverage
+python data_status.py
+
+# Train from stored candles (no second download)
+python train_from_data.py --ticker BTC-USD --interval 1h --test-size 500
+```
+
+Set `FRED_API_KEY` before using `python collect_universe.py --all` to include FRED macro series. World Bank and GDELT collection are included in the bulk collector. Macro/news observations are stored separately until point-in-time-safe feature alignment is available. See [FERL Data Foundation](docs/FERL_DATA_FOUNDATION.md).
