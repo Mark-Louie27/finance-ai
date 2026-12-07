@@ -50,6 +50,58 @@ def test_same_bar_double_touch_is_resolved_conservatively(monkeypatch):
     assert third["barrier_touched"] == "both_stop_first"
 
 
+def test_opening_gap_through_take_profit_is_filled_at_open(monkeypatch):
+    monkeypatch.setattr(labeling, "get_daily_vol", _fixed_vol)
+    bars = _bars()
+    bars.loc[bars.index[1], ["open", "high", "low", "close"]] = [104, 105, 103, 104]
+    result = labeling.triple_barrier_labels(bars, horizon=2, pt_mult=1, sl_mult=1)
+
+    first = result.iloc[0]
+    assert first["target"] == 1
+    assert first["barrier_touched"] == "upper"
+    assert np.isclose(first["fwd_return"], 0.04)
+
+
+def test_opening_gap_through_stop_is_filled_at_open(monkeypatch):
+    monkeypatch.setattr(labeling, "get_daily_vol", _fixed_vol)
+    bars = _bars()
+    bars.loc[bars.index[1], ["open", "high", "low", "close"]] = [96, 97, 95, 96]
+    result = labeling.triple_barrier_labels(bars, horizon=2, pt_mult=1, sl_mult=1)
+
+    first = result.iloc[0]
+    assert first["target"] == 0
+    assert first["barrier_touched"] == "lower"
+    assert np.isclose(first["fwd_return"], -0.04)
+
+
+def test_opening_gap_takes_precedence_over_later_intrabar_double_touch(monkeypatch):
+    monkeypatch.setattr(labeling, "get_daily_vol", _fixed_vol)
+    bars = _bars()
+    bars.loc[bars.index[1], ["open", "high", "low", "close"]] = [104, 105, 97, 100]
+    result = labeling.triple_barrier_labels(bars, horizon=2, pt_mult=1, sl_mult=1)
+
+    first = result.iloc[0]
+    assert first["target"] == 1
+    assert first["barrier_touched"] == "upper"
+    assert np.isclose(first["fwd_return"], 0.04)
+
+
+def test_triple_barrier_rejects_invalid_ohlc_and_unsorted_index(monkeypatch):
+    monkeypatch.setattr(labeling, "get_daily_vol", _fixed_vol)
+    bars = _bars()
+    bars.loc[bars.index[1], "high"] = 98
+    with np.testing.assert_raises_regex(ValueError, "Invalid OHLC"):
+        labeling.triple_barrier_labels(bars, horizon=2)
+
+    with np.testing.assert_raises_regex(ValueError, "sorted and unique"):
+        labeling.triple_barrier_labels(_bars().iloc[::-1], horizon=2)
+
+
+def test_triple_barrier_rejects_non_integer_horizon():
+    with np.testing.assert_raises(ValueError):
+        labeling.triple_barrier_labels(_bars(), horizon=1.5)
+
+
 def test_triple_barrier_rejects_invalid_horizon():
     with np.testing.assert_raises(ValueError):
         labeling.triple_barrier_labels(_bars(), horizon=0)
