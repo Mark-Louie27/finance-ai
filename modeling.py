@@ -236,7 +236,22 @@ def backtest(df: pd.DataFrame, model, feature_cols: list, threshold: float = 0.5
     looks like) causes constant open/close whipsaw -- each round trip pays
     fee+slippage twice, which is why win rates can come out far BELOW what
     even a coin-flip signal should produce."""
+    if not 0 < threshold < 1:
+        raise ValueError("threshold must be between 0 and 1")
+    if not 0 <= exit_buffer < threshold:
+        raise ValueError("exit_buffer must be non-negative and smaller than threshold")
+    if fee < 0 or slippage < 0 or fee + slippage >= 1:
+        raise ValueError("fee and slippage must be non-negative and sum to less than 1")
+    if init_cash <= 0:
+        raise ValueError("init_cash must be positive")
+    if interval is None or market_type.lower() not in {"fx", "crypto", "equity", "commodity"}:
+        raise ValueError("market_type must be fx, crypto, equity, or commodity")
+
     bt = df.copy()
+    if bt.empty:
+        raise ValueError("Cannot backtest an empty dataframe")
+    if not bt.index.is_monotonic_increasing or bt.index.has_duplicates:
+        raise ValueError("Backtest dataframe index must be sorted and unique")
     bt["proba"] = model.predict_proba(bt[feature_cols])[:, 1]
 
     exit_thresh = threshold - exit_buffer
