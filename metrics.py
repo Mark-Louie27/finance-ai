@@ -40,3 +40,33 @@ def classification_report_str(y_true, y_pred) -> str:
     return classification_report(
         y_true, y_pred, labels=[0, 1], target_names=["DOWN", "UP"], zero_division=0
     )
+
+
+def annualization_periods(interval: str, market_type: str = "fx") -> int:
+    """Return expected bars/year for Sharpe annualization.
+
+    FX/most traditional markets use 252 trading days; 24/7 markets such as
+    crypto use 365 days. Intraday bars assume 24 hours per active day. This
+    is an approximation and should be overridden for exchange-specific
+    calendars or sessions when those are modeled explicitly.
+    """
+    market_type = market_type.lower()
+    days_per_year = 365 if market_type == "crypto" else 252
+
+    if interval == "1d":
+        return days_per_year
+
+    unit = interval[-1:]
+    try:
+        amount = int(interval[:-1])
+    except (TypeError, ValueError):
+        raise ValueError(f"Unsupported interval for annualization: {interval!r}")
+
+    if amount <= 0 or unit not in {"m", "h"}:
+        raise ValueError(f"Unsupported interval for annualization: {interval!r}")
+
+    minutes_per_bar = amount if unit == "m" else amount * 60
+    if minutes_per_bar > 24 * 60 or (24 * 60) % minutes_per_bar != 0:
+        raise ValueError(f"Interval must divide evenly into 24 hours: {interval!r}")
+
+    return days_per_year * (24 * 60 // minutes_per_bar)

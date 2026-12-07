@@ -52,6 +52,7 @@ import pandas as pd
 
 from config import MODEL_DIR, DATA_DIR
 from features import fetch_data, add_features
+from metrics import annualization_periods
 import modeling  # noqa: F401 -- required so joblib can unpickle StackedEnsembleModel
 
 
@@ -174,7 +175,20 @@ def run_backtest(bt_df: pd.DataFrame, model, feature_cols: list, threshold: floa
     at proba >= threshold, exits only once proba drops below
     (threshold - exit_buffer) -- prevents whipsaw when probability is
     oscillating right around the threshold."""
+    if not 0 < threshold < 1:
+        raise ValueError("threshold must be between 0 and 1")
+    if not 0 <= exit_buffer < threshold:
+        raise ValueError("exit_buffer must be non-negative and smaller than threshold")
+    if fee < 0 or slippage < 0 or fee + slippage >= 1:
+        raise ValueError("fee and slippage must be non-negative and sum to less than 1")
+    if init_cash <= 0:
+        raise ValueError("init_cash must be positive")
+
     bt = bt_df.copy()
+    if bt.empty:
+        raise ValueError("Cannot backtest an empty dataframe")
+    if not bt.index.is_monotonic_increasing or bt.index.has_duplicates:
+        raise ValueError("Backtest dataframe index must be sorted and unique")
     bt["proba"] = model.predict_proba(bt[feature_cols])[:, 1]
 
     exit_thresh = threshold - exit_buffer
@@ -193,8 +207,9 @@ def run_backtest(bt_df: pd.DataFrame, model, feature_cols: list, threshold: floa
 
     trade_cost = fee + slippage
     bt["daily_return"] = bt["close"].pct_change().fillna(0)
-    bt["strategy_return"] = bt["position"].shift(1).fillna(0) * bt["daily_return"]
-    bt.loc[bt["position_change"] != 0, "strategy_return"] -= trade_cost
+    held_return = bt["position"].shift(1).fillna(0) * bt["daily_return"]
+    turnover = bt["position_change"].abs()
+    bt["strategy_return"] = (1 + held_return) * (1 - trade_cost) ** turnover - 1
 
     bt["equity"] = init_cash * (1 + bt["strategy_return"]).cumprod()
     bt["buy_hold_equity"] = init_cash * (1 + bt["daily_return"]).cumprod()
@@ -214,16 +229,19 @@ def run_backtest(bt_df: pd.DataFrame, model, feature_cols: list, threshold: floa
                 "entry_date": entry_date, "exit_date": date,
                 "entry_price": entry_price, "exit_price": exit_price,
                 "gross_return": gross_return,
-                "net_return": gross_return - 2 * trade_cost,
+                "net_return": (1 + gross_return) * (1 - trade_cost) ** 2 - 1,
+                "status": "closed",
                 "hold_bars": bt.index.get_loc(date) - bt.index.get_loc(entry_date),
             })
     if in_position:
         last_row = bt.iloc[-1]
         gross_return = last_row["close"] / entry_price - 1
         trades.append({
-            "entry_date": entry_date, "exit_date": bt.index[-1],
-            "entry_price": entry_price, "exit_price": last_row["close"],
-            "gross_return": gross_return, "net_return": gross_return - trade_cost,
+            "entry_date": entry_date, "exit_date": None,
+            "entry_price": entry_price, "mark_price": last_row["close"],
+            "gross_return": gross_return,
+            "net_return": (1 + gross_return) * (1 - trade_cost) - 1,
+            "status": "open_mark_to_market",
             "hold_bars": len(bt) - 1 - bt.index.get_loc(entry_date),
         })
     trades_df = pd.DataFrame(trades)
@@ -234,11 +252,10 @@ def run_backtest(bt_df: pd.DataFrame, model, feature_cols: list, threshold: floa
     max_drawdown = ((bt["equity"] - running_max) / running_max).min()
     daily_ret = bt["strategy_return"]
 
-    bars_per_year = {
-        "1h": 252 * 24, "1d": 252, "15m": 252 * 24 * 4,
-        "5m": 252 * 24 * 12, "1m": 252 * 24 * 60,
-    }
-    periods_per_year = bars_per_year.get(bt.attrs.get("interval", "1h"), 252 * 24)
+    periods_per_year = annualization_periods(
+        bt.attrs.get("interval", "1h"),
+        bt.attrs.get("market_type", "fx"),
+    )
 
     # NOTE on Sharpe with few active bars: when a strategy is flat most of
     # the time (few trades), strategy_return is 0 for almost every bar, so
@@ -341,6 +358,9 @@ def main():
         bt_input = get_fresh_window(args.ticker, metadata, feat_df)
 
     bt_input.attrs["interval"] = metadata["interval"]
+    bt_input.attrs["market_type"] = metadata.get(
+        "market_type", "crypto" if args.ticker.upper().endswith("-USD") else "fx"
+    )
 
     bt, trades_df, stats = run_backtest(
         bt_input, model, feature_cols, threshold,

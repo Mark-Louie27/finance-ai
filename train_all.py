@@ -54,7 +54,11 @@ def train_one(ticker: str, period: str, interval: str, make_charts: bool) -> dic
     test_df = labeled_df.iloc[-int(test_size_actual):]
     final_model = stacked_models[-1]
 
-    bt_df, bt_stats = backtest(test_df, final_model, feature_cols, threshold=SIGNAL_THRESHOLD)
+    market_type = "crypto" if ticker.upper().endswith("-USD") else "fx"
+    bt_df, bt_stats = backtest(
+        test_df, final_model, feature_cols, threshold=SIGNAL_THRESHOLD,
+        interval=interval, market_type=market_type,
+    )
 
     model_path, meta_path = save_artifacts(
         ticker, final_model, feat_df, scores_df, feature_cols=feature_cols,

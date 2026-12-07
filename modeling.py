@@ -26,7 +26,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
 from labeling import PurgedWalkForwardSplit
-from metrics import compute_metrics, classification_report_str
+from metrics import compute_metrics, classification_report_str, annualization_periods
 
 EXCLUDE_COLS = [
     "open", "high", "low", "close", "volume", "target", "fwd_return",
@@ -227,7 +227,8 @@ def train_walk_forward(df: pd.DataFrame, n_splits: int = 5, test_size: int = Non
 
 def backtest(df: pd.DataFrame, model, feature_cols: list, threshold: float = 0.55,
              exit_buffer: float = 0.05, fee: float = 0.001, slippage: float = 0.0005,
-             init_cash: float = 10000.0):
+             init_cash: float = 10000.0, interval: str = "1h",
+             market_type: str = "fx"):
     """Long-only backtest with HYSTERESIS on exit: enters at proba >= threshold,
     but only exits once proba drops below (threshold - exit_buffer), not the
     instant it dips back under threshold. Without this, a probability that's
@@ -235,7 +236,22 @@ def backtest(df: pd.DataFrame, model, feature_cols: list, threshold: float = 0.5
     looks like) causes constant open/close whipsaw -- each round trip pays
     fee+slippage twice, which is why win rates can come out far BELOW what
     even a coin-flip signal should produce."""
+    if not 0 < threshold < 1:
+        raise ValueError("threshold must be between 0 and 1")
+    if not 0 <= exit_buffer < threshold:
+        raise ValueError("exit_buffer must be non-negative and smaller than threshold")
+    if fee < 0 or slippage < 0 or fee + slippage >= 1:
+        raise ValueError("fee and slippage must be non-negative and sum to less than 1")
+    if init_cash <= 0:
+        raise ValueError("init_cash must be positive")
+    if interval is None or market_type.lower() not in {"fx", "crypto", "equity", "commodity"}:
+        raise ValueError("market_type must be fx, crypto, equity, or commodity")
+
     bt = df.copy()
+    if bt.empty:
+        raise ValueError("Cannot backtest an empty dataframe")
+    if not bt.index.is_monotonic_increasing or bt.index.has_duplicates:
+        raise ValueError("Backtest dataframe index must be sorted and unique")
     bt["proba"] = model.predict_proba(bt[feature_cols])[:, 1]
 
     exit_thresh = threshold - exit_buffer
@@ -253,8 +269,9 @@ def backtest(df: pd.DataFrame, model, feature_cols: list, threshold: float = 0.5
     bt["position_change"] = bt["position"].diff().fillna(bt["position"].iloc[0])
     trade_cost = fee + slippage
 
-    bt["strategy_return"] = bt["position"].shift(1).fillna(0) * bt["close"].pct_change()
-    bt.loc[bt["position_change"] != 0, "strategy_return"] -= trade_cost
+    held_return = bt["position"].shift(1).fillna(0) * bt["close"].pct_change().fillna(0)
+    turnover = bt["position_change"].abs()
+    bt["strategy_return"] = (1 + held_return) * (1 - trade_cost) ** turnover - 1
     bt["equity"] = init_cash * (1 + bt["strategy_return"]).cumprod()
 
     total_return = bt["equity"].iloc[-1] / init_cash - 1
@@ -264,7 +281,7 @@ def backtest(df: pd.DataFrame, model, feature_cols: list, threshold: float = 0.5
     max_drawdown = drawdown.min()
 
     daily_ret = bt["strategy_return"]
-    periods_per_year = 252 * 24 if len(bt) > 3000 else 252
+    periods_per_year = annualization_periods(interval, market_type)
     sharpe = (daily_ret.mean() / daily_ret.std() * np.sqrt(periods_per_year)) if daily_ret.std() > 0 else 0.0
 
     print(f"[backtest] return={total_return:.2%}  trades={n_trades}  "
@@ -301,6 +318,7 @@ def save_artifacts(ticker: str, model, feat_df: pd.DataFrame, scores_df: pd.Data
 
     metadata = {
         "ticker": ticker, "horizon": horizon, "period": period, "interval": interval,
+        "market_type": "crypto" if ticker.upper().endswith("-USD") else "fx",
         "n_splits": n_splits, "threshold": threshold, "feature_cols": feature_cols,
         "feature_importances": importances.to_dict(),
         "avg_fold_auc": float(scores_df["auc"].mean()),
