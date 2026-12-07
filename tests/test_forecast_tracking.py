@@ -22,11 +22,11 @@ def _prices():
     }, index=index)
 
 
-def _record(db, ticker="XAUUSD=X", horizon="2h", probability=0.8,
+def _record(db, ticker="XAUUSD=X", probability=0.8,
             stop=0.02, target=0.02, version="model-v1"):
     return record_forecast(
         ticker=ticker, forecast_at="2026-01-01T00:00:00+00:00",
-        horizon=horizon, probability_up=probability, reference_price=100,
+        horizon_bars=2, interval="1h", probability_up=probability, reference_price=100,
         stop_dist_pct=stop, tp_dist_pct=target,
         model_version=version, store_path=db,
     )
@@ -54,7 +54,7 @@ def test_resolve_only_after_target_time_and_score_upper_barrier(tmp_path):
     db = str(tmp_path / "forecasts.sqlite3")
     _record(db, ticker="BTC-USD", probability=0.75)
     prices = _prices()
-    assert resolve_due_forecasts("BTC-USD", prices, as_of="2026-01-01T01:00:00+00:00", store_path=db) == 0
+    assert resolve_due_forecasts("BTC-USD", prices, interval="1h", as_of="2026-01-01T01:00:00+00:00", store_path=db) == 0
     assert resolve_due_forecasts("BTC-USD", prices, as_of="2026-01-01T02:00:00+00:00", store_path=db) == 1
     metrics = evaluate_forecasts("BTC-USD", "model-v1", db)
     assert metrics["n_resolved"] == 1
@@ -68,7 +68,7 @@ def test_gap_through_stop_is_scored_as_class_zero_at_open(tmp_path):
     _record(db, ticker="EURUSD=X", probability=0.2, stop=0.01)
     prices = _prices()
     prices.loc[prices.index[1], ["open", "high", "low", "close"]] = [97, 98, 96, 97]
-    assert resolve_due_forecasts("EURUSD=X", prices, store_path=db) == 1
+    assert resolve_due_forecasts("EURUSD=X", prices, interval="1h", store_path=db) == 1
     metrics = evaluate_forecasts("EURUSD=X", "model-v1", db)
     assert metrics["directional_accuracy"] == 1.0
     assert metrics["barrier_counts"] == {"lower": 1}
@@ -80,7 +80,7 @@ def test_same_bar_double_touch_uses_conservative_stop_first_rule(tmp_path):
     _record(db, ticker="ETH-USD", stop=0.01, target=0.01)
     prices = _prices()
     prices.loc[prices.index[1], ["open", "high", "low", "close"]] = [100, 102, 98, 100]
-    assert resolve_due_forecasts("ETH-USD", prices, store_path=db) == 1
+    assert resolve_due_forecasts("ETH-USD", prices, interval="1h", store_path=db) == 1
     metrics = evaluate_forecasts("ETH-USD", "model-v1", db)
     assert metrics["barrier_counts"] == {"both_stop_first": 1}
     assert metrics["directional_accuracy"] == 0.0
@@ -95,7 +95,7 @@ def test_vertical_barrier_uses_end_close_direction(tmp_path):
         [100, 101, 99, 100],
         [100, 101, 99, 99],
     ]
-    assert resolve_due_forecasts("SOL-USD", prices, store_path=db) == 1
+    assert resolve_due_forecasts("SOL-USD", prices, interval="1h", store_path=db) == 1
     metrics = evaluate_forecasts("SOL-USD", "model-v1", db)
     assert metrics["barrier_counts"] == {"vertical": 1}
     assert metrics["directional_accuracy"] == 0.0
@@ -114,7 +114,7 @@ def test_vertical_barrier_uses_end_close_direction(tmp_path):
 def test_record_forecast_rejects_invalid_inputs(tmp_path, probability, price, stop, target):
     with pytest.raises(ValueError):
         record_forecast(
-            "XAUUSD=X", "2026-01-01T00:00:00+00:00", "1h",
+            "XAUUSD=X", "2026-01-01T00:00:00+00:00", 1, "1h",
             probability, price, stop, target,
             store_path=str(tmp_path / "bad.sqlite3"),
         )
@@ -127,7 +127,7 @@ def test_resolver_rejects_naive_or_unsorted_timestamps(tmp_path):
         index=pd.DatetimeIndex(["2026-01-01"]),
     )
     with pytest.raises(ValueError, match="timezone-aware"):
-        resolve_due_forecasts("XAUUSD=X", naive, store_path=db)
+        resolve_due_forecasts("XAUUSD=X", naive, interval="1h", store_path=db)
     unsorted = _prices().iloc[::-1]
     with pytest.raises(ValueError, match="sorted and unique"):
-        resolve_due_forecasts("XAUUSD=X", unsorted, store_path=db)
+        resolve_due_forecasts("XAUUSD=X", unsorted, interval="1h", store_path=db)
