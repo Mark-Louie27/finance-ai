@@ -1,7 +1,7 @@
 yfinance>=0.2.40
 pandas
 numpy
-pandas_ta
+pandas-ta-classic>=0.9.0,<1.0
 lightgbm
 scikit-learn
 joblib
