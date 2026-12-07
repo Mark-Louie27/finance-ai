@@ -34,6 +34,16 @@ EXCLUDE_COLS = [
 ]
 
 
+class MeanProbabilityMetaModel:
+    """Safe soft-voting fallback when there is too little history for OOF stacking."""
+
+    classes_ = np.array([0, 1])
+
+    def predict_proba(self, probabilities):
+        p1 = np.asarray(probabilities, dtype=float).mean(axis=1)
+        return np.column_stack([1 - p1, p1])
+
+
 class StackedEnsembleModel:
     """Combines LightGBM + RandomForest + LogisticRegression predictions
     through a meta-model (Logistic Regression), instead of a naive average.
@@ -126,19 +136,16 @@ def _oof_stack(X_train_outer, y_train_outer, t1_train_outer, feature_cols):
               f"train={len(inner_train_idx)} validation={len(inner_val_idx)}")
 
     if not oof_predictions:
-        raise ValueError(
-            "Cannot train stacking meta-model: no valid chronological OOF folds "
-            "with both target classes. Use more historical data or reduce the "
-            "inner validation size."
-        )
+        print("       [stack] insufficient valid OOF folds; using equal-weight "
+              "probability averaging for this training fold")
+        return MeanProbabilityMetaModel()
 
     meta_X = np.vstack(oof_predictions)
     meta_y = np.concatenate(oof_targets)
     if np.unique(meta_y).size < 2:
-        raise ValueError(
-            "Cannot train stacking meta-model: combined OOF targets contain "
-            "only one class. More data or different labeling parameters are needed."
-        )
+        print("       [stack] OOF targets contain one class; using equal-weight "
+              "probability averaging for this training fold")
+        return MeanProbabilityMetaModel()
 
     meta_model = LogisticRegression(max_iter=1000, random_state=42)
     meta_model.fit(meta_X, meta_y)
