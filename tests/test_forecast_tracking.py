@@ -17,7 +17,7 @@ def _prices():
     return pd.DataFrame({
         "open": [100, 100, 100, 100, 100, 100],
         "high": [100, 101, 103, 100, 100, 100],
-        "low": [100, 99, 98, 99, 99, 99],
+        "low": [100, 99, 99, 99, 99, 99],
         "close": [100, 101, 102, 99, 100, 100],
     }, index=index)
 
@@ -83,7 +83,8 @@ def test_same_bar_double_touch_uses_conservative_stop_first_rule(tmp_path):
     assert resolve_due_forecasts("ETH-USD", prices, store_path=db) == 1
     metrics = evaluate_forecasts("ETH-USD", "model-v1", db)
     assert metrics["barrier_counts"] == {"both_stop_first": 1}
-    assert metrics["directional_accuracy"] == 1.0
+    assert metrics["directional_accuracy"] == 0.0
+    assert np.isclose(metrics["brier_score"], 0.64)
 
 
 def test_vertical_barrier_uses_end_close_direction(tmp_path):
