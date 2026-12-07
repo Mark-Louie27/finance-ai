@@ -32,8 +32,8 @@ def _connect(store_path: str) -> sqlite3.Connection:
             ticker TEXT NOT NULL,
             model_version TEXT NOT NULL,
             forecast_at TEXT NOT NULL,
-            target_at TEXT NOT NULL,
-            horizon TEXT NOT NULL,
+            horizon_bars INTEGER NOT NULL,
+            interval TEXT NOT NULL,
             reference_price REAL NOT NULL,
             probability_up REAL NOT NULL,
             stop_dist_pct REAL NOT NULL,
@@ -45,7 +45,7 @@ def _connect(store_path: str) -> sqlite3.Connection:
             outcome_label INTEGER,
             barrier_touched TEXT,
             created_at TEXT NOT NULL,
-            UNIQUE(ticker, model_version, forecast_at, horizon)
+            UNIQUE(ticker, model_version, forecast_at, horizon_bars, interval)
         )
     """)
     connection.execute(
@@ -74,7 +74,8 @@ def horizon_duration(horizon_bars: int, interval: str) -> pd.Timedelta:
 def record_forecast(
     ticker: str,
     forecast_at,
-    horizon,
+    horizon_bars: int,
+    interval: str,
     probability_up: float,
     reference_price: float,
     stop_dist_pct: float,
@@ -107,28 +108,31 @@ def record_forecast(
     duration = pd.Timedelta(horizon)
     if pd.isna(duration) or duration <= pd.Timedelta(0):
         raise ValueError("horizon must be a positive duration")
-    target = start + duration
-    horizon_text = str(duration)
+    if not isinstance(horizon_bars, int) or isinstance(horizon_bars, bool) or horizon_bars < 1:
+        raise ValueError("horizon_bars must be a positive integer")
+    if not isinstance(interval, str) or not interval:
+        raise ValueError("interval must be a non-empty market interval")
     forecast_id = str(uuid.uuid4())
 
     with _connect(store_path) as connection:
         connection.execute(
             """INSERT OR IGNORE INTO forecasts (
-                forecast_id, ticker, model_version, forecast_at, target_at,
-                horizon, reference_price, probability_up, stop_dist_pct,
-                tp_dist_pct, created_at
+                forecast_id, ticker, model_version, forecast_at,
+                horizon_bars, interval, reference_price, probability_up,
+                stop_dist_pct, tp_dist_pct, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 forecast_id, ticker, model_version, start.isoformat(),
-                target.isoformat(), horizon_text, reference_price,
-                probability_up, stop_dist_pct, tp_dist_pct,
+                horizon_bars, interval, reference_price, probability_up,
+                stop_dist_pct, tp_dist_pct,
                 datetime.now(timezone.utc).isoformat(),
             ),
         )
         row = connection.execute(
             """SELECT forecast_id FROM forecasts
-               WHERE ticker=? AND model_version=? AND forecast_at=? AND horizon=?""",
-            (ticker, model_version, start.isoformat(), horizon_text),
+               WHERE ticker=? AND model_version=? AND forecast_at=?
+                 AND horizon_bars=? AND interval=?""",
+            (ticker, model_version, start.isoformat(), horizon_bars, interval),
         ).fetchone()
         return row["forecast_id"]
 
@@ -139,7 +143,11 @@ def resolve_due_forecasts(
     as_of=None,
     store_path: str = DEFAULT_STORE,
 ) -> int:
-    """Resolve with labeling.py's OHLC barrier/gap rules at or before as_of."""
+    """Resolve after the configured number of future bars, matching labeling.py.
+
+    Bar-count horizons are essential for session-based markets: eight FX bars
+    can span a weekend, so wall-clock arithmetic would misalign the label.
+    """
     required = {"open", "high", "low", "close"}
     missing = required.difference(price_df.columns)
     if missing:
@@ -160,20 +168,22 @@ def resolve_due_forecasts(
     resolved = 0
     with _connect(store_path) as connection:
         pending = connection.execute(
-            """SELECT forecast_id, forecast_at, target_at, reference_price,
-                      stop_dist_pct, tp_dist_pct
+            """SELECT forecast_id, forecast_at, horizon_bars, interval,
+                      reference_price, stop_dist_pct, tp_dist_pct
                FROM forecasts
-               WHERE ticker=? AND status='pending' AND target_at<=?
-               ORDER BY target_at""",
-            (ticker, cutoff.isoformat()),
+               WHERE ticker=? AND status='pending'
+               ORDER BY forecast_at""",
+            (ticker,),
         ).fetchall()
 
         for forecast in pending:
             start = _utc_timestamp(forecast["forecast_at"])
-            target = _utc_timestamp(forecast["target_at"])
             start_pos = int(index.searchsorted(start, side="right"))
-            end_pos = int(index.searchsorted(target, side="left"))
-            if end_pos >= len(index) or index[end_pos] > cutoff or start_pos > end_pos:
+            end_pos = start_pos + int(forecast["horizon_bars"]) - 1
+            if (
+                start_pos >= len(index) or end_pos >= len(index)
+                or index[end_pos] > cutoff
+            ):
                 continue
 
             reference = float(forecast["reference_price"])
@@ -182,27 +192,33 @@ def resolve_due_forecasts(
             outcome = None
             barrier_touched = "vertical"
             exit_price = float(closes[end_pos])
+            resolution_pos = end_pos
 
             for j in range(start_pos, end_pos + 1):
                 if opens[j] >= upper:
                     outcome, barrier_touched, exit_price = 1, "upper", float(opens[j])
+                    resolution_pos = j
                     break
                 if opens[j] <= lower:
                     outcome, barrier_touched, exit_price = 0, "lower", float(opens[j])
+                    resolution_pos = j
                     break
                 hit_upper = highs[j] >= upper
                 hit_lower = lows[j] <= lower
                 if hit_upper and hit_lower:
                     outcome, barrier_touched = 0, "both_stop_first"
                     exit_price = min(float(opens[j]), lower)
+                    resolution_pos = j
                     break
                 if hit_lower:
                     outcome, barrier_touched = 0, "lower"
                     exit_price = min(float(opens[j]), lower)
+                    resolution_pos = j
                     break
                 if hit_upper:
                     outcome, barrier_touched = 1, "upper"
                     exit_price = max(float(opens[j]), upper)
+                    resolution_pos = j
                     break
             if outcome is None:
                 outcome = int(closes[end_pos] > reference)
@@ -214,7 +230,7 @@ def resolve_due_forecasts(
                        actual_return=?, outcome_label=?, barrier_touched=?
                    WHERE forecast_id=? AND status='pending'""",
                 (
-                    index[end_pos].isoformat(), exit_price, actual_return,
+                    index[resolution_pos].isoformat(), exit_price, actual_return,
                     outcome, barrier_touched, forecast["forecast_id"],
                 ),
             )
