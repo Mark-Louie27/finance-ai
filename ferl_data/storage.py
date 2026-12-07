@@ -1,0 +1,159 @@
+"""SQLite persistence for FERL market, economic, and news observations."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any, Iterable
+
+from .validation import validate_economic_observation, validate_news_article
+
+
+class FERLDataStore:
+    """Small local store; designed to be replaceable by PostgreSQL later."""
+
+    def __init__(self, database_path: str | Path = "data/ferl_market.sqlite3") -> None:
+        self.database_path = Path(database_path)
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.database_path, timeout=30)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    def _initialize(self) -> None:
+        with self._connect() as connection:
+            connection.executescript("""
+                CREATE TABLE IF NOT EXISTS market_bars (
+                    source TEXT NOT NULL,
+                    ticker TEXT NOT NULL,
+                    interval TEXT NOT NULL,
+                    timestamp TEXT NOT NULL,
+                    open REAL NOT NULL,
+                    high REAL NOT NULL,
+                    low REAL NOT NULL,
+                    close REAL NOT NULL,
+                    volume REAL,
+                    collected_at TEXT NOT NULL,
+                    PRIMARY KEY (source, ticker, interval, timestamp)
+                );
+                CREATE INDEX IF NOT EXISTS idx_market_ticker_time
+                    ON market_bars(ticker, interval, timestamp);
+                CREATE TABLE IF NOT EXISTS economic_observations (
+                    source TEXT NOT NULL,
+                    series_id TEXT NOT NULL,
+                    country_code TEXT NOT NULL DEFAULT '',
+                    observation_date TEXT NOT NULL,
+                    value REAL NOT NULL,
+                    unit TEXT,
+                    collected_at TEXT NOT NULL,
+                    PRIMARY KEY (source, series_id, country_code, observation_date)
+                );
+                CREATE TABLE IF NOT EXISTS news_articles (
+                    source TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    published_at TEXT NOT NULL,
+                    language TEXT,
+                    domain TEXT,
+                    source_country TEXT,
+                    collected_at TEXT NOT NULL,
+                    PRIMARY KEY (source, url)
+                );
+                CREATE INDEX IF NOT EXISTS idx_news_published_at
+                    ON news_articles(published_at);
+                CREATE TABLE IF NOT EXISTS ingestion_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    source TEXT NOT NULL,
+                    dataset TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    completed_at TEXT,
+                    records_received INTEGER NOT NULL DEFAULT 0,
+                    records_saved INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL,
+                    details TEXT
+                );
+            """)
+
+    def save_market_bars(self, records: Iterable[dict[str, Any]]) -> int:
+        rows = [(
+            str(row["source"]), str(row["ticker"]), str(row["interval"]),
+            str(row["timestamp"]), float(row["open"]), float(row["high"]),
+            float(row["low"]), float(row["close"]),
+            None if row.get("volume") is None else float(row["volume"]),
+            str(row["collected_at"]),
+        ) for row in records]
+        if not rows:
+            return 0
+        with self._connect() as connection:
+            connection.executemany("""
+                INSERT INTO market_bars
+                (source, ticker, interval, timestamp, open, high, low, close, volume, collected_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(source, ticker, interval, timestamp) DO UPDATE SET
+                    open=excluded.open, high=excluded.high, low=excluded.low,
+                    close=excluded.close, volume=excluded.volume,
+                    collected_at=excluded.collected_at
+            """, rows)
+        return len(rows)
+
+    def save_economic_observations(self, records: Iterable[dict[str, Any]]) -> int:
+        normalized = [validate_economic_observation(record) for record in records]
+        rows = [(
+            row["source"], row["series_id"], row.get("country_code") or "",
+            row["observation_date"], row["value"], row.get("unit"), row["collected_at"],
+        ) for row in normalized]
+        if not rows:
+            return 0
+        with self._connect() as connection:
+            connection.executemany("""
+                INSERT INTO economic_observations
+                (source, series_id, country_code, observation_date, value, unit, collected_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(source, series_id, country_code, observation_date) DO UPDATE SET
+                    value=excluded.value, unit=excluded.unit, collected_at=excluded.collected_at
+            """, rows)
+        return len(rows)
+
+    def save_news_articles(self, records: Iterable[dict[str, Any]]) -> int:
+        normalized = [validate_news_article(record) for record in records]
+        rows = [(
+            row["source"], row["url"], row["title"], row["published_at"],
+            row.get("language"), row.get("domain"), row.get("source_country"),
+            row["collected_at"],
+        ) for row in normalized]
+        if not rows:
+            return 0
+        with self._connect() as connection:
+            connection.executemany("""
+                INSERT INTO news_articles
+                (source, url, title, published_at, language, domain, source_country, collected_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(source, url) DO UPDATE SET
+                    title=excluded.title, published_at=excluded.published_at,
+                    language=excluded.language, domain=excluded.domain,
+                    source_country=excluded.source_country, collected_at=excluded.collected_at
+            """, rows)
+        return len(rows)
+
+    def record_ingestion(
+        self, source: str, dataset: str, started_at: str, completed_at: str,
+        received: int, saved: int, status: str = "success", details: dict[str, Any] | None = None,
+    ) -> int:
+        with self._connect() as connection:
+            cursor = connection.execute("""
+                INSERT INTO ingestion_runs
+                (source, dataset, started_at, completed_at, records_received, records_saved, status, details)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (source, dataset, started_at, completed_at, received, saved, status,
+                  json.dumps(details or {}, sort_keys=True)))
+            return int(cursor.lastrowid)
+
+    def counts(self) -> dict[str, int]:
+        with self._connect() as connection:
+            return {
+                table: int(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+                for table in ("market_bars", "economic_observations", "news_articles", "ingestion_runs")
+            }

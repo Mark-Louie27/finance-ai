@@ -265,3 +265,26 @@ features into a probability score you review manually, same as you'd read an
 indicator on a chart. It is not a portfolio manager and doesn't place trades.
 Treat the probabilities the same way you'd treat any single indicator —
 confluence with your own analysis, not a signal to act on alone.
+
+## FERL Data Foundation 1.0
+
+FERL now includes a provider-neutral ingestion layer for historical market prices, macroeconomic indicators, and financial news metadata.
+
+Supported collectors:
+- **Yahoo Finance** via `yfinance` for OHLCV history.
+- **FRED** for US macroeconomic time series (set `FRED_API_KEY`).
+- **World Bank Indicators API** for country-level economic indicators.
+- **GDELT DOC 2.0** for global news article metadata.
+
+Quick start (run from the repository root):
+
+```bash
+python collect_data.py market --ticker BTC-USD --period 1y --interval 1d
+python collect_data.py fred --series-id CPIAUCSL --start 2010-01-01
+python collect_data.py world-bank --indicator NY.GDP.MKTP.CD --country US --start-year 2000
+python collect_data.py news --query '"Federal Reserve" OR inflation OR gold' --timespan 1d
+```
+
+The default SQLite store is `data/ferl_market.sqlite3`. Use `--db path/to/file.sqlite3` before the subcommand to select another file. Repeated imports upsert by provider-specific natural keys and ingestion attempts are logged.
+
+See [FERL Data Foundation documentation](docs/FERL_DATA_FOUNDATION.md) for API setup, examples, schema, and data-quality limitations. The collectors do not run automatically yet; scheduling, point-in-time macroeconomic vintages, raw payload archiving, and sentiment analysis remain future work.
