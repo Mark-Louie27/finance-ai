@@ -81,6 +81,18 @@ def triple_barrier_labels(df: pd.DataFrame, horizon: int, pt_mult: float = 2.0,
         touched = "vertical"
         exit_price = np.nan
         for j in range(i + 1, end_idx + 1):
+            # The opening print is observable before the intrabar range. If
+            # it gaps through a barrier, use that executable open price even
+            # when the later candle range touches the opposite barrier too.
+            if open_[j] >= upper:
+                touched, label, touch_idx = "upper", 1, j
+                exit_price = open_[j]
+                break
+            if open_[j] <= lower:
+                touched, label, touch_idx = "lower", 0, j
+                exit_price = open_[j]
+                break
+
             hit_upper = high[j] >= upper
             hit_lower = low[j] <= lower
 
