@@ -27,11 +27,17 @@ FERL is an integrated financial intelligence platform spanning market forecastin
 
 ## Current implementation sequence
 
-1. Forecast ledger and delayed evaluation (this branch).
-2. Connect signal generation to the ledger.
-3. Add a small CLI evaluation/report workflow.
+1. Forecast ledger and delayed evaluation (implemented in this branch).
+2. Signal-generation integration with closed-candle checks (implemented).
+3. CLI evaluation/report workflow (implemented as evaluate_forecasts.py).
 4. Review training/backtest splits and benchmark naive baselines.
-5. Expand macro and news ingestion after the data contracts are stable.
+5. Add calibration diagnostics and per-horizon reporting.
+6. Expand macro and news ingestion after the data contracts are stable.
+
+Run the evaluator with:
+- python evaluate_forecasts.py
+- python evaluate_forecasts.py --ticker XAUUSD=X
+- python evaluate_forecasts.py --ticker BTC-USD --model-version <trained_at-value>
 
 ## Current limitations
 
