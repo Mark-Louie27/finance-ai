@@ -38,7 +38,7 @@ def test_horizon_duration_converts_bar_count_to_elapsed_time():
     with pytest.raises(ValueError):
         horizon_duration(0, "1h")
     with pytest.raises(ValueError):
-        horizon_duration(8, "7m")
+        horizon_duration(8, "7x")
 
 
 def test_record_forecast_is_idempotent(tmp_path):
