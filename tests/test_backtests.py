@@ -57,6 +57,14 @@ def test_signal_executes_at_next_bar_open_not_signal_bar_close():
     assert trade["exit_price"] == 101.0
     assert np.isclose(trade["gross_return"], gross)
     assert np.isclose(trade["net_return"], (1 + gross) * (1 - cost) ** 2 - 1)
+    # The entry-bar gap is not earned; the position earns subsequent
+    # open-to-open moves while it was already active.
+    assert np.isclose(bt["strategy_return"].iloc[1], (1 - cost) - 1)
+    assert np.isclose(bt["strategy_return"].iloc[2], 102.0 / 103.0 - 1)
+    assert np.isclose(
+        bt["strategy_return"].iloc[3],
+        (101.0 / 102.0) * (1 - cost) - 1,
+    )
 
 
 def test_final_bar_signal_is_not_executed_inside_same_window():
