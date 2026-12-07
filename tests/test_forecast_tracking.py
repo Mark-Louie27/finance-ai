@@ -55,7 +55,7 @@ def test_resolve_only_after_target_time_and_score_upper_barrier(tmp_path):
     _record(db, ticker="BTC-USD", probability=0.75)
     prices = _prices()
     assert resolve_due_forecasts("BTC-USD", prices, interval="1h", as_of="2026-01-01T01:00:00+00:00", store_path=db) == 0
-    assert resolve_due_forecasts("BTC-USD", prices, as_of="2026-01-01T02:00:00+00:00", store_path=db) == 1
+    assert resolve_due_forecasts("BTC-USD", prices, interval="1h", as_of="2026-01-01T02:00:00+00:00", store_path=db) == 1
     metrics = evaluate_forecasts("BTC-USD", "model-v1", db)
     assert metrics["n_resolved"] == 1
     assert metrics["directional_accuracy"] == 1.0
