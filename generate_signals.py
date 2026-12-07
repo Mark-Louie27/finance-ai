@@ -80,7 +80,8 @@ def score_ticker(ticker: str, period: str, interval: str, file_tag: str = "") ->
     latest = closed_feat_df.iloc[[-1]]
     proba_up = float(model.predict_proba(latest[feature_cols])[:, 1][0])
 
-    # Resolve older forecasts first, using only completed OHLC bars available now.
+    # Resolve only forecasts for this exact sampling interval. The evaluator
+    # counts future bars, not wall-clock hours, so FX session gaps are handled.
     resolve_due_forecasts(
         ticker, closed_feat_df[["open", "high", "low", "close"]],
         interval=interval, as_of=latest.index[-1],
