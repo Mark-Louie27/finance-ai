@@ -28,7 +28,7 @@ import os
 import joblib
 import numpy as np
 import pandas as pd
-import pandas_ta as ta
+import pandas_ta_classic as ta
 import yfinance as yf
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
