@@ -52,6 +52,7 @@ import pandas as pd
 
 from config import MODEL_DIR, DATA_DIR
 from features import fetch_data, add_features
+from metrics import annualization_periods
 import modeling  # noqa: F401 -- required so joblib can unpickle StackedEnsembleModel
 
 
@@ -174,7 +175,20 @@ def run_backtest(bt_df: pd.DataFrame, model, feature_cols: list, threshold: floa
     at proba >= threshold, exits only once proba drops below
     (threshold - exit_buffer) -- prevents whipsaw when probability is
     oscillating right around the threshold."""
+    if not 0 < threshold < 1:
+        raise ValueError("threshold must be between 0 and 1")
+    if not 0 <= exit_buffer < threshold:
+        raise ValueError("exit_buffer must be non-negative and smaller than threshold")
+    if fee < 0 or slippage < 0 or fee + slippage >= 1:
+        raise ValueError("fee and slippage must be non-negative and sum to less than 1")
+    if init_cash <= 0:
+        raise ValueError("init_cash must be positive")
+
     bt = bt_df.copy()
+    if bt.empty:
+        raise ValueError("Cannot backtest an empty dataframe")
+    if not bt.index.is_monotonic_increasing or bt.index.has_duplicates:
+        raise ValueError("Backtest dataframe index must be sorted and unique")
     bt["proba"] = model.predict_proba(bt[feature_cols])[:, 1]
 
     exit_thresh = threshold - exit_buffer
@@ -234,11 +248,10 @@ def run_backtest(bt_df: pd.DataFrame, model, feature_cols: list, threshold: floa
     max_drawdown = ((bt["equity"] - running_max) / running_max).min()
     daily_ret = bt["strategy_return"]
 
-    bars_per_year = {
-        "1h": 252 * 24, "1d": 252, "15m": 252 * 24 * 4,
-        "5m": 252 * 24 * 12, "1m": 252 * 24 * 60,
-    }
-    periods_per_year = bars_per_year.get(bt.attrs.get("interval", "1h"), 252 * 24)
+    periods_per_year = annualization_periods(
+        bt.attrs.get("interval", "1h"),
+        bt.attrs.get("market_type", "fx"),
+    )
 
     # NOTE on Sharpe with few active bars: when a strategy is flat most of
     # the time (few trades), strategy_return is 0 for almost every bar, so
