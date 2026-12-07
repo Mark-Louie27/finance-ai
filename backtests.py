@@ -227,7 +227,9 @@ def run_backtest(bt_df: pd.DataFrame, model, feature_cols: list, threshold: floa
 
     trade_cost = fee + slippage
     turnover = bt["position_change"].abs()
-    held_return = bt["position"] * bt["open_return"]
+    # Position active at open[i-1] earns the open[i-1] -> open[i] move.
+    # This includes the exit-bar gap but excludes the pre-entry gap.
+    held_return = bt["position"].shift(1).fillna(0) * bt["open_return"]
     bt["strategy_return"] = (1 + held_return) * (1 - trade_cost) ** turnover - 1
     bt["equity"] = init_cash * (1 + bt["strategy_return"]).cumprod()
     bt["buy_hold_equity"] = init_cash * (1 + bt["open_return"]).cumprod()
