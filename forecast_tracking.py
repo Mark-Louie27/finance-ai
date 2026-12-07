@@ -52,6 +52,22 @@ def _connect(store_path: str) -> sqlite3.Connection:
     return connection
 
 
+def horizon_duration(horizon_bars: int, interval: str) -> pd.Timedelta:
+    """Convert a positive bar horizon and market interval into elapsed time."""
+    if not isinstance(horizon_bars, int) or isinstance(horizon_bars, bool) or horizon_bars < 1:
+        raise ValueError("horizon_bars must be a positive integer")
+    units = {"m": "minutes", "h": "hours", "d": "days"}
+    if not isinstance(interval, str) or len(interval) < 2 or interval[-1] not in units:
+        raise ValueError(f"unsupported market interval: {interval!r}")
+    try:
+        amount = int(interval[:-1])
+    except ValueError as exc:
+        raise ValueError(f"unsupported market interval: {interval!r}") from exc
+    if amount < 1:
+        raise ValueError(f"unsupported market interval: {interval!r}")
+    return pd.Timedelta(amount * horizon_bars, unit=units[interval[-1]])
+
+
 def record_forecast(
     ticker: str,
     forecast_at,
