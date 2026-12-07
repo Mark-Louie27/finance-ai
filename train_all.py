@@ -81,6 +81,8 @@ def train_one(ticker: str, period: str, interval: str, make_charts: bool) -> dic
         "avg_f1_stacked": float(scores_df["f1"].mean()),
         "avg_precision_stacked": float(scores_df["precision"].mean()),
         "avg_recall_stacked": float(scores_df["recall"].mean()),
+        "avg_brier_stacked": float(scores_df["brier"].mean()),
+        "avg_log_loss_stacked": float(scores_df["log_loss"].mean()),
         "n_rows": len(feat_df),
         **bt_stats,
     }

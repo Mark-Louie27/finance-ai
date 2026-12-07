@@ -34,6 +34,16 @@ EXCLUDE_COLS = [
 ]
 
 
+class MeanProbabilityMetaModel:
+    """Safe soft-voting fallback when there is too little history for OOF stacking."""
+
+    classes_ = np.array([0, 1])
+
+    def predict_proba(self, probabilities):
+        p1 = np.asarray(probabilities, dtype=float).mean(axis=1)
+        return np.column_stack([1 - p1, p1])
+
+
 class StackedEnsembleModel:
     """Combines LightGBM + RandomForest + LogisticRegression predictions
     through a meta-model (Logistic Regression), instead of a naive average.
@@ -90,33 +100,52 @@ def _fit_base_models(X, y):
 
 
 def _oof_stack(X_train_outer, y_train_outer, t1_train_outer, feature_cols):
-    """Builds the meta-model on genuinely held-out (out-of-fold) predictions
-    from base models fit on an earlier slice of the outer-training data —
-    avoids the meta-model overfitting to base models' in-sample confidence."""
-    inner_test_size = max(50, int(len(X_train_outer) * 0.25))
-    inner_splitter = PurgedWalkForwardSplit(n_splits=1, test_size=inner_test_size)
+    """Fit the meta-model on multiple chronological, purged validation blocks.
+
+    Every row used to train the meta-model is predicted by base models fitted
+    only on earlier rows. The validation predictions are concatenated across
+    expanding walk-forward folds; rows without a valid prior training window
+    are intentionally not used.
+    """
+    n_rows = len(X_train_outer)
+    inner_test_size = max(30, int(n_rows * 0.15))
+    inner_splitter = PurgedWalkForwardSplit(n_splits=3, test_size=inner_test_size)
     inner_splits = inner_splitter.split(X_train_outer, t1_train_outer)
 
-    if not inner_splits:
-        # Not enough data for a proper inner split — fall back to equal-weight
-        # averaging via a meta-model with fixed coefficients (no real stacking).
-        meta_model = LogisticRegression()
-        meta_model.classes_ = np.array([0, 1])
-        meta_model.coef_ = np.array([[1.0, 1.0, 1.0]])
-        meta_model.intercept_ = np.array([0.0])
-        return meta_model
+    oof_predictions = []
+    oof_targets = []
+    for fold_number, (inner_train_idx, inner_val_idx) in enumerate(inner_splits, start=1):
+        y_inner_train = y_train_outer.iloc[inner_train_idx]
+        y_inner_val = y_train_outer.iloc[inner_val_idx]
 
-    inner_train_idx, inner_val_idx = inner_splits[0]
-    inner_base, inner_scaler = _fit_base_models(
-        X_train_outer.iloc[inner_train_idx], y_train_outer.iloc[inner_train_idx]
-    )
+        if y_inner_train.nunique() < 2 or y_inner_val.nunique() < 2:
+            continue
 
-    X_val = X_train_outer.iloc[inner_val_idx]
-    oof_lgbm = inner_base["lgbm"].predict_proba(X_val)[:, 1]
-    oof_rf = inner_base["rf"].predict_proba(X_val)[:, 1]
-    oof_logreg = inner_base["logreg"].predict_proba(inner_scaler.transform(X_val))[:, 1]
-    meta_X = np.column_stack([oof_lgbm, oof_rf, oof_logreg])
-    meta_y = y_train_outer.iloc[inner_val_idx]
+        inner_base, inner_scaler = _fit_base_models(
+            X_train_outer.iloc[inner_train_idx], y_inner_train
+        )
+        X_val = X_train_outer.iloc[inner_val_idx]
+        fold_probas = np.column_stack([
+            inner_base["lgbm"].predict_proba(X_val)[:, 1],
+            inner_base["rf"].predict_proba(X_val)[:, 1],
+            inner_base["logreg"].predict_proba(inner_scaler.transform(X_val))[:, 1],
+        ])
+        oof_predictions.append(fold_probas)
+        oof_targets.append(y_inner_val.to_numpy())
+        print(f"       [stack] inner fold {fold_number}: "
+              f"train={len(inner_train_idx)} validation={len(inner_val_idx)}")
+
+    if not oof_predictions:
+        print("       [stack] insufficient valid OOF folds; using equal-weight "
+              "probability averaging for this training fold")
+        return MeanProbabilityMetaModel()
+
+    meta_X = np.vstack(oof_predictions)
+    meta_y = np.concatenate(oof_targets)
+    if np.unique(meta_y).size < 2:
+        print("       [stack] OOF targets contain one class; using equal-weight "
+              "probability averaging for this training fold")
+        return MeanProbabilityMetaModel()
 
     meta_model = LogisticRegression(max_iter=1000, random_state=42)
     meta_model.fit(meta_X, meta_y)
@@ -168,9 +197,11 @@ def train_walk_forward(df: pd.DataFrame, n_splits: int = 5, test_size: int = Non
             "fold": i, "n_train": len(train_idx), "n_test": len(test_idx),
             "auc": m["auc"], "f1": m["f1"], "precision": m["precision"],
             "recall": m["recall"], "accuracy": m["accuracy"],
+            "brier": m["brier"], "log_loss": m["log_loss"],
         })
         stacked_models.append(stacked)
         print(f"       fold {i}: auc={m['auc']:.4f}  f1={m['f1']:.4f}  "
+              f"brier={m['brier']:.4f}  log_loss={m['log_loss']:.4f}  "
               f"precision={m['precision']:.4f}  recall={m['recall']:.4f}")
 
         last_fold_eval = {
@@ -183,7 +214,10 @@ def train_walk_forward(df: pd.DataFrame, n_splits: int = 5, test_size: int = Non
     scores_df = pd.DataFrame(fold_scores)
     avg_auc = scores_df["auc"].mean()
     avg_f1 = scores_df["f1"].mean()
-    print(f"      avg stacked AUC={avg_auc:.4f}  avg F1={avg_f1:.4f}")
+    avg_brier = scores_df["brier"].mean()
+    avg_log_loss = scores_df["log_loss"].mean()
+    print(f"      avg stacked AUC={avg_auc:.4f}  avg F1={avg_f1:.4f}  "
+          f"avg Brier={avg_brier:.4f}  avg log loss={avg_log_loss:.4f}")
     if avg_auc < 0.53:
         print("      NOTE: AUC near 0.5 = little/no edge yet for this pair with "
               "these features. Useful signal to revisit, not a bug to force past.")
