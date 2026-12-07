@@ -136,7 +136,7 @@ def score_ticker(ticker: str, period: str, interval: str, file_tag: str = "") ->
         "forecast_id": forecast_id,
         "forecast_horizon": str(forecast_horizon),
         "forecast_resolved_count": evaluation["n_resolved"],
-        "forecast_directional_accuracy": evaluation["directional_accuracy"],
+        "forecast_classification_accuracy": evaluation["directional_accuracy"],
         "forecast_brier_score": evaluation["brier_score"],
         "close": round(entry_price, 5),
         **trade_plan,
