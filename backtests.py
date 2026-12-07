@@ -228,16 +228,19 @@ def run_backtest(bt_df: pd.DataFrame, model, feature_cols: list, threshold: floa
                 "entry_date": entry_date, "exit_date": date,
                 "entry_price": entry_price, "exit_price": exit_price,
                 "gross_return": gross_return,
-                "net_return": gross_return - 2 * trade_cost,
+                "net_return": (1 + gross_return) * (1 - trade_cost) ** 2 - 1,
+                "status": "closed",
                 "hold_bars": bt.index.get_loc(date) - bt.index.get_loc(entry_date),
             })
     if in_position:
         last_row = bt.iloc[-1]
         gross_return = last_row["close"] / entry_price - 1
         trades.append({
-            "entry_date": entry_date, "exit_date": bt.index[-1],
-            "entry_price": entry_price, "exit_price": last_row["close"],
-            "gross_return": gross_return, "net_return": gross_return - trade_cost,
+            "entry_date": entry_date, "exit_date": None,
+            "entry_price": entry_price, "mark_price": last_row["close"],
+            "gross_return": gross_return,
+            "net_return": (1 + gross_return) * (1 - trade_cost) - 1,
+            "status": "open_mark_to_market",
             "hold_bars": len(bt) - 1 - bt.index.get_loc(entry_date),
         })
     trades_df = pd.DataFrame(trades)
@@ -354,6 +357,9 @@ def main():
         bt_input = get_fresh_window(args.ticker, metadata, feat_df)
 
     bt_input.attrs["interval"] = metadata["interval"]
+    bt_input.attrs["market_type"] = metadata.get(
+        "market_type", "crypto" if args.ticker.upper().endswith("-USD") else "fx"
+    )
 
     bt, trades_df, stats = run_backtest(
         bt_input, model, feature_cols, threshold,
