@@ -262,7 +262,7 @@ def evaluate_forecasts(
 
     if not rows:
         return {
-            "n_resolved": 0, "directional_accuracy": None,
+            "n_resolved": 0, "classification_accuracy": None,
             "brier_score": None, "log_loss": None,
             "mean_actual_return": None, "barrier_counts": {},
         }
@@ -278,7 +278,7 @@ def evaluate_forecasts(
         barrier_counts[name] = barrier_counts.get(name, 0) + 1
     return {
         "n_resolved": len(rows),
-        "directional_accuracy": float(np.mean(predicted == actual)),
+        "classification_accuracy": float(np.mean(predicted == actual)),
         "brier_score": float(np.mean((probabilities - actual) ** 2)),
         "log_loss": float(-np.mean(actual * np.log(safe) + (1 - actual) * np.log(1 - safe))),
         "mean_actual_return": float(np.mean(returns)),
