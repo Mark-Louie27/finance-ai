@@ -20,7 +20,7 @@ good enough as ML features, not a replacement for your Pine Script SMC logic.
 """
 
 import pandas as pd
-import pandas_ta as ta
+import pandas_ta_classic as ta
 
 from config import SESSIONS_PH
 
