@@ -35,4 +35,4 @@ FERL is an integrated financial intelligence platform spanning market forecastin
 
 ## Current limitations
 
-The initial evaluator scores directional outcomes from the reference close to the first available close at or after the forecast horizon. Flat outcomes are reported separately and excluded from binary calibration metrics. This is not equivalent to FERL's triple-barrier target and must not be compared as though the labels were identical.
+The forecast ledger stores the model version, source candle timestamp, horizon, reference close, and ex-ante stop/take-profit distances. It resolves only after the vertical horizon is available, applies the same opening-gap and ambiguous intrabar rules as labeling.py, and evaluates against the matching binary triple-barrier target. Forecast generation excludes the currently forming candle. The first implementation uses SQLite locally; multi-provider macro/news storage and production database migration remain later milestones.
