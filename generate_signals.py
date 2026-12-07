@@ -29,6 +29,9 @@ from features import fetch_data, add_features, compute_htf_bias, merge_htf_bias
 from labeling import get_daily_vol
 from risk import summarize_trade_plan
 from notify import send_telegram, format_signal_message
+from forecast_tracking import (
+    evaluate_forecasts, horizon_duration, record_forecast, resolve_due_forecasts,
+)
 
 # Needed so joblib can unpickle StackedEnsembleModel objects saved by modeling.py
 from modeling import StackedEnsembleModel  # noqa: F401
@@ -68,6 +71,18 @@ def score_ticker(ticker: str, period: str, interval: str, file_tag: str = "") ->
     latest = feat_df.iloc[[-1]]
     proba_up = float(model.predict_proba(latest[feature_cols])[:, 1][0])
 
+    # Resolve older forecasts first, using only completed bars available now.
+    resolve_due_forecasts(ticker, feat_df[["close"]], as_of=latest.index[-1])
+    forecast_horizon = horizon_duration(meta.get("horizon", 8), interval)
+    forecast_id = record_forecast(
+        ticker=ticker,
+        forecast_at=latest.index[-1],
+        horizon=forecast_horizon,
+        probability_up=proba_up,
+        reference_price=float(latest.iloc[0]["close"]),
+        model_version=meta.get("trained_at", "unknown"),
+    )
+
     if proba_up >= threshold:
         signal = "LONG"
     elif proba_up <= (1 - threshold):
@@ -99,6 +114,8 @@ def score_ticker(ticker: str, period: str, interval: str, file_tag: str = "") ->
         "bar_time_iso": latest.index[0].isoformat(),
         "signal": signal,
         "proba_up": round(proba_up, 4),
+        "forecast_id": forecast_id,
+        "forecast_horizon": str(forecast_horizon),
         "close": round(entry_price, 5),
         **trade_plan,
         "rsi_14": round(float(row["rsi_14"]), 1),
