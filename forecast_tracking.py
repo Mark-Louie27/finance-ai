@@ -50,7 +50,7 @@ def _connect(store_path: str) -> sqlite3.Connection:
     """)
     connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_forecasts_pending "
-        "ON forecasts(ticker, status, target_at)"
+        "ON forecasts(ticker, interval, status, forecast_at)"
     )
     return connection
 
