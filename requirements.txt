@@ -8,3 +8,4 @@ joblib
 pyarrow
 matplotlib
 flask
+pytest>=8.0

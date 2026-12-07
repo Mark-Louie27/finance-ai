@@ -64,3 +64,18 @@ wandb/
 Thumbs.db
 .vscode/
 .idea/
+
+
+# Local secrets — never commit credentials
+.env
+.env.*
+!.env.example
+
+# Local datasets and generated research outputs
+data/
+reports/
+signals/
+paper_trading/
+
+# Serialized trained models and backups
+models/
