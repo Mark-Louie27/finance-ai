@@ -15,7 +15,7 @@ FERL is an integrated financial intelligence platform spanning market forecastin
 | Stage | Scope | Acceptance criteria |
 |---|---|---|
 | 1. Research integrity | Next-bar execution, costs, OHLC validation | Regression tests; repeatable out-of-sample results |
-| 2. Forecast evaluation | Persistent ledger, delayed resolution, calibration metrics | Idempotent records; no early resolution; Brier/log loss and directional accuracy |
+| 2. Forecast evaluation | Persistent ledger, delayed resolution, calibration metrics | Idempotent records; no early resolution; Brier/log loss and classification accuracy |
 | 3. Validation quality | Expanding walk-forward evaluation, purging/embargo review, baseline comparison | No future leakage; fold-level and aggregate reports |
 | 4. Forecast calibration | Reliability bins and calibration curves, fitted only on prior validation data | Out-of-sample calibration report by asset/horizon |
 | 5. Market data foundation | Normalized OHLCV schema, provider adapters, freshness and gap checks | UTC timestamps, duplicate/gap detection, provenance |
