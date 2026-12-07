@@ -56,16 +56,16 @@ def test_triple_barrier_rejects_invalid_horizon():
 
 
 def test_purged_walk_forward_removes_training_labels_reaching_test_window():
-    n = 100
+    n = 300
     X = pd.DataFrame({"feature": np.arange(n)})
     offsets = np.full(n, 1)
     offsets[18] = 3
 
-    splitter = labeling.PurgedWalkForwardSplit(n_splits=2, test_size=20)
+    splitter = labeling.PurgedWalkForwardSplit(n_splits=2, test_size=100)
     splits = splitter.split(X, offsets)
 
     assert len(splits) == 2
     first_train, first_test = splits[0]
-    assert first_test[0] == 20
+    assert first_test[0] == 100
     assert 18 not in first_train
     assert np.all(first_train + offsets[first_train] < first_test[0])
