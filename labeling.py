@@ -41,15 +41,24 @@ def triple_barrier_labels(df: pd.DataFrame, horizon: int, pt_mult: float = 2.0,
     missing = required.difference(df.columns)
     if missing:
         raise ValueError(f"triple_barrier_labels requires OHLC columns; missing: {sorted(missing)}")
-    if horizon < 1:
-        raise ValueError("horizon must be at least 1 bar")
-    if pt_mult <= 0 or sl_mult <= 0:
-        raise ValueError("pt_mult and sl_mult must be positive")
+    if not isinstance(horizon, (int, np.integer)) or isinstance(horizon, bool) or horizon < 1:
+        raise ValueError("horizon must be a positive integer number of bars")
+    if not np.isfinite(pt_mult) or not np.isfinite(sl_mult) or pt_mult <= 0 or sl_mult <= 0:
+        raise ValueError("pt_mult and sl_mult must be finite and positive")
+    if not isinstance(vol_span, (int, np.integer)) or isinstance(vol_span, bool) or vol_span < 2:
+        raise ValueError("vol_span must be an integer of at least 2")
+    if not df.index.is_monotonic_increasing or df.index.has_duplicates:
+        raise ValueError("OHLC dataframe index must be sorted and unique")
 
     open_ = df["open"].to_numpy(dtype=float)
     high = df["high"].to_numpy(dtype=float)
     low = df["low"].to_numpy(dtype=float)
     close = df["close"].to_numpy(dtype=float)
+    ohlc = np.column_stack([open_, high, low, close])
+    if not np.isfinite(ohlc).all() or (ohlc <= 0).any():
+        raise ValueError("OHLC prices must all be finite and positive")
+    if (high < np.maximum(open_, close)).any() or (low > np.minimum(open_, close)).any() or (high < low).any():
+        raise ValueError("Invalid OHLC candle: require low <= open/close <= high")
     n = len(close)
     vol = get_daily_vol(df["close"], span=vol_span).values
 
@@ -72,6 +81,18 @@ def triple_barrier_labels(df: pd.DataFrame, horizon: int, pt_mult: float = 2.0,
         touched = "vertical"
         exit_price = np.nan
         for j in range(i + 1, end_idx + 1):
+            # The opening print is observable before the intrabar range. If
+            # it gaps through a barrier, use that executable open price even
+            # when the later candle range touches the opposite barrier too.
+            if open_[j] >= upper:
+                touched, label, touch_idx = "upper", 1, j
+                exit_price = open_[j]
+                break
+            if open_[j] <= lower:
+                touched, label, touch_idx = "lower", 0, j
+                exit_price = open_[j]
+                break
+
             hit_upper = high[j] >= upper
             hit_lower = low[j] <= lower
 

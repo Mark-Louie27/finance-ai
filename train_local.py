@@ -23,7 +23,7 @@ import os
 import joblib
 import numpy as np
 import pandas as pd
-import pandas_ta as ta
+import pandas_ta_classic as ta
 import yfinance as yf
 from lightgbm import LGBMClassifier
 from sklearn.metrics import accuracy_score, roc_auc_score
