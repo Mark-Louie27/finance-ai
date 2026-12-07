@@ -58,7 +58,7 @@ def test_resolve_only_after_target_time_and_score_upper_barrier(tmp_path):
     assert resolve_due_forecasts("BTC-USD", prices, interval="1h", as_of="2026-01-01T02:00:00+00:00", store_path=db) == 1
     metrics = evaluate_forecasts("BTC-USD", "model-v1", db)
     assert metrics["n_resolved"] == 1
-    assert metrics["directional_accuracy"] == 1.0
+    assert metrics["classification_accuracy"] == 1.0
     assert metrics["barrier_counts"] == {"upper": 1}
     assert np.isclose(metrics["brier_score"], (0.75 - 1) ** 2)
 
@@ -70,7 +70,7 @@ def test_gap_through_stop_is_scored_as_class_zero_at_open(tmp_path):
     prices.loc[prices.index[1], ["open", "high", "low", "close"]] = [97, 98, 96, 97]
     assert resolve_due_forecasts("EURUSD=X", prices, interval="1h", store_path=db) == 1
     metrics = evaluate_forecasts("EURUSD=X", "model-v1", db)
-    assert metrics["directional_accuracy"] == 1.0
+    assert metrics["classification_accuracy"] == 1.0
     assert metrics["barrier_counts"] == {"lower": 1}
     assert np.isclose(metrics["brier_score"], 0.04)
 
@@ -83,7 +83,7 @@ def test_same_bar_double_touch_uses_conservative_stop_first_rule(tmp_path):
     assert resolve_due_forecasts("ETH-USD", prices, interval="1h", store_path=db) == 1
     metrics = evaluate_forecasts("ETH-USD", "model-v1", db)
     assert metrics["barrier_counts"] == {"both_stop_first": 1}
-    assert metrics["directional_accuracy"] == 0.0
+    assert metrics["classification_accuracy"] == 0.0
     assert np.isclose(metrics["brier_score"], 0.64)
 
 
@@ -98,7 +98,7 @@ def test_vertical_barrier_uses_end_close_direction(tmp_path):
     assert resolve_due_forecasts("SOL-USD", prices, interval="1h", store_path=db) == 1
     metrics = evaluate_forecasts("SOL-USD", "model-v1", db)
     assert metrics["barrier_counts"] == {"vertical": 1}
-    assert metrics["directional_accuracy"] == 0.0
+    assert metrics["classification_accuracy"] == 0.0
 
 
 @pytest.mark.parametrize(
