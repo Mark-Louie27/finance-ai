@@ -71,17 +71,14 @@ def score_ticker(ticker: str, period: str, interval: str, file_tag: str = "") ->
     latest = feat_df.iloc[[-1]]
     proba_up = float(model.predict_proba(latest[feature_cols])[:, 1][0])
 
-    # Resolve older forecasts first, using only completed bars available now.
-    resolve_due_forecasts(ticker, feat_df[["close"]], as_of=latest.index[-1])
-    forecast_horizon = horizon_duration(meta.get("horizon", 8), interval)
-    forecast_id = record_forecast(
-        ticker=ticker,
-        forecast_at=latest.index[-1],
-        horizon=forecast_horizon,
-        probability_up=proba_up,
-        reference_price=float(latest.iloc[0]["close"]),
-        model_version=meta.get("trained_at", "unknown"),
+    # Resolve older forecasts first, using only completed OHLC bars available now.
+    resolve_due_forecasts(
+        ticker, feat_df[["open", "high", "low", "close"]],
+        as_of=latest.index[-1],
     )
+    forecast_horizon = horizon_duration(meta.get("horizon", 8), interval)
+    model_version = meta.get("trained_at", "unknown")
+    evaluation = evaluate_forecasts(ticker=ticker, model_version=model_version)
 
     if proba_up >= threshold:
         signal = "LONG"
@@ -101,6 +98,18 @@ def score_ticker(ticker: str, period: str, interval: str, file_tag: str = "") ->
     stop_dist_pct = lp.get("sl_mult", SL_MULT) * current_vol
     tp_dist_pct = lp.get("pt_mult", PT_MULT) * current_vol
 
+    forecast_id = record_forecast(
+        ticker=ticker,
+        forecast_at=latest.index[-1],
+        horizon=forecast_horizon,
+        probability_up=proba_up,
+        reference_price=entry_price,
+        stop_dist_pct=stop_dist_pct,
+        tp_dist_pct=tp_dist_pct,
+        model_version=model_version,
+    )
+    evaluation = evaluate_forecasts(ticker=ticker, model_version=model_version)
+
     trade_plan = summarize_trade_plan(
         direction=signal, entry_price=entry_price, stop_dist_pct=stop_dist_pct,
         tp_dist_pct=tp_dist_pct, win_prob=proba_up, account_equity=ACCOUNT_EQUITY,
@@ -116,6 +125,9 @@ def score_ticker(ticker: str, period: str, interval: str, file_tag: str = "") ->
         "proba_up": round(proba_up, 4),
         "forecast_id": forecast_id,
         "forecast_horizon": str(forecast_horizon),
+        "forecast_resolved_count": evaluation["n_resolved"],
+        "forecast_directional_accuracy": evaluation["directional_accuracy"],
+        "forecast_brier_score": evaluation["brier_score"],
         "close": round(entry_price, 5),
         **trade_plan,
         "rsi_14": round(float(row["rsi_14"]), 1),
