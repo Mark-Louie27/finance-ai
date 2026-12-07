@@ -5,6 +5,7 @@ import math
 import os
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -53,6 +54,16 @@ def _connect(store_path: str) -> sqlite3.Connection:
         "ON forecasts(ticker, interval, status, forecast_at)"
     )
     return connection
+
+
+@contextmanager
+def _database(store_path: str):
+    connection = _connect(store_path)
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
 
 
 def horizon_duration(horizon_bars: int, interval: str) -> pd.Timedelta:
@@ -111,7 +122,7 @@ def record_forecast(
         raise ValueError("interval must be a non-empty market interval")
     forecast_id = str(uuid.uuid4())
 
-    with _connect(store_path) as connection:
+    with _database(store_path) as connection:
         connection.execute(
             """INSERT OR IGNORE INTO forecasts (
                 forecast_id, ticker, model_version, forecast_at,
@@ -164,7 +175,7 @@ def resolve_due_forecasts(
     index = price_df.index.tz_convert("UTC")
     cutoff = _utc_timestamp(as_of) if as_of is not None else index.max()
     resolved = 0
-    with _connect(store_path) as connection:
+    with _database(store_path) as connection:
         pending = connection.execute(
             """SELECT forecast_id, forecast_at, horizon_bars, interval,
                       reference_price, stop_dist_pct, tp_dist_pct
@@ -253,7 +264,7 @@ def evaluate_forecasts(
         clauses.append("model_version=?")
         params.append(model_version)
 
-    with _connect(store_path) as connection:
+    with _database(store_path) as connection:
         rows = connection.execute(
             "SELECT probability_up, outcome_label, actual_return, barrier_touched "
             "FROM forecasts WHERE " + " AND ".join(clauses),
