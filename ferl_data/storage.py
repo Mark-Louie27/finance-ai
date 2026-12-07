@@ -151,6 +151,46 @@ class FERLDataStore:
                   json.dumps(details or {}, sort_keys=True)))
             return int(cursor.lastrowid)
 
+    def load_market_bars(
+        self, ticker: str, interval: str, source: str = "yahoo_finance"
+    ):
+        """Load one ordered OHLCV series with a UTC-aware DatetimeIndex."""
+        import pandas as pd
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT timestamp, open, high, low, close, volume
+                FROM market_bars
+                WHERE ticker = ? AND interval = ? AND source = ?
+                ORDER BY timestamp ASC
+                """,
+                (ticker, interval, source),
+            ).fetchall()
+        if not rows:
+            return pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
+        frame = pd.DataFrame([dict(row) for row in rows])
+        frame["timestamp"] = pd.to_datetime(frame["timestamp"], utc=True, errors="raise")
+        frame = frame.set_index("timestamp").sort_index()
+        if frame.index.has_duplicates:
+            raise ValueError(f"Stored market bars contain duplicate timestamps for {ticker}/{interval}.")
+        return frame
+
+    def market_dataset_summary(self) -> list[dict[str, Any]]:
+        """Return coverage metadata for each stored provider/ticker/interval."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT source, ticker, interval, COUNT(*) AS rows,
+                       MIN(timestamp) AS first_timestamp,
+                       MAX(timestamp) AS last_timestamp
+                FROM market_bars
+                GROUP BY source, ticker, interval
+                ORDER BY ticker, interval, source
+                """
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def counts(self) -> dict[str, int]:
         with self._connect() as connection:
             return {
