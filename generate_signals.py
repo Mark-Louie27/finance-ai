@@ -83,11 +83,10 @@ def score_ticker(ticker: str, period: str, interval: str, file_tag: str = "") ->
     # Resolve older forecasts first, using only completed OHLC bars available now.
     resolve_due_forecasts(
         ticker, closed_feat_df[["open", "high", "low", "close"]],
-        as_of=latest.index[-1],
+        interval=interval, as_of=latest.index[-1],
     )
     forecast_horizon = horizon_duration(meta.get("horizon", 8), interval)
     model_version = meta.get("trained_at", "unknown")
-    evaluation = evaluate_forecasts(ticker=ticker, model_version=model_version)
 
     if proba_up >= threshold:
         signal = "LONG"
@@ -110,7 +109,8 @@ def score_ticker(ticker: str, period: str, interval: str, file_tag: str = "") ->
     forecast_id = record_forecast(
         ticker=ticker,
         forecast_at=latest.index[-1],
-        horizon=forecast_horizon,
+        horizon_bars=int(meta.get("horizon", 8)),
+        interval=interval,
         probability_up=proba_up,
         reference_price=entry_price,
         stop_dist_pct=stop_dist_pct,
