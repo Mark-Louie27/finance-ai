@@ -171,48 +171,68 @@ def get_fresh_window(ticker: str, metadata: dict, feat_df: pd.DataFrame) -> pd.D
 
 def run_backtest(bt_df: pd.DataFrame, model, feature_cols: list, threshold: float,
                   fee: float, slippage: float, init_cash: float, exit_buffer: float = 0.05):
-    """HYSTERESIS on exit (see modeling.backtest() docstring for why): enters
-    at proba >= threshold, exits only once proba drops below
-    (threshold - exit_buffer) -- prevents whipsaw when probability is
-    oscillating right around the threshold."""
+    """Backtest close-generated signals with next-bar-open execution.
+
+    A probability computed from bar i's completed features cannot fill at
+    that same close. Desired positions are therefore shifted one row and
+    executed at bar i+1's open. Returns are measured open-to-open and
+    transaction costs are charged when the executed position changes.
+    Any position still open at the end is marked at the final open; a signal
+    from the final close is intentionally not executed in this window.
+    """
     if not 0 < threshold < 1:
         raise ValueError("threshold must be between 0 and 1")
     if not 0 <= exit_buffer < threshold:
         raise ValueError("exit_buffer must be non-negative and smaller than threshold")
-    if fee < 0 or slippage < 0 or fee + slippage >= 1:
-        raise ValueError("fee and slippage must be non-negative and sum to less than 1")
-    if init_cash <= 0:
-        raise ValueError("init_cash must be positive")
+    if not np.isfinite(fee) or not np.isfinite(slippage) or fee < 0 or slippage < 0 or fee + slippage >= 1:
+        raise ValueError("fee and slippage must be finite, non-negative and sum to less than 1")
+    if not np.isfinite(init_cash) or init_cash <= 0:
+        raise ValueError("init_cash must be finite and positive")
 
+    required = {"open", "close", *feature_cols}
+    missing = sorted(required.difference(bt_df.columns))
+    if missing:
+        raise ValueError(f"Backtest dataframe is missing required columns: {missing}")
     bt = bt_df.copy()
     if bt.empty:
         raise ValueError("Cannot backtest an empty dataframe")
     if not bt.index.is_monotonic_increasing or bt.index.has_duplicates:
         raise ValueError("Backtest dataframe index must be sorted and unique")
-    bt["proba"] = model.predict_proba(bt[feature_cols])[:, 1]
+    prices = bt[["open", "close"]].to_numpy(dtype=float)
+    if not np.isfinite(prices).all() or (prices <= 0).any():
+        raise ValueError("Backtest open and close prices must be finite and positive")
 
+    probabilities = np.asarray(model.predict_proba(bt[feature_cols])[:, 1], dtype=float)
+    if len(probabilities) != len(bt) or not np.isfinite(probabilities).all():
+        raise ValueError("Model probabilities must be finite and match the backtest rows")
+    if ((probabilities < 0) | (probabilities > 1)).any():
+        raise ValueError("Model probabilities must be between 0 and 1")
+
+    bt["proba"] = probabilities
     exit_thresh = threshold - exit_buffer
-    proba_vals = bt["proba"].values
-    positions = np.zeros(len(bt), dtype=int)
+    desired_positions = np.zeros(len(bt), dtype=int)
     current = 0
-    for i in range(len(bt)):
-        p = proba_vals[i]
-        if current == 0 and p >= threshold:
+    for i, probability in enumerate(probabilities):
+        if current == 0 and probability >= threshold:
             current = 1
-        elif current == 1 and p < exit_thresh:
+        elif current == 1 and probability < exit_thresh:
             current = 0
-        positions[i] = current
-    bt["position"] = positions
+        desired_positions[i] = current
+
+    bt["signal_position"] = desired_positions
+    # A signal formed after bar i closes is first tradable at bar i+1 open.
+    bt["position"] = bt["signal_position"].shift(1).fillna(0).astype(int)
     bt["position_change"] = bt["position"].diff().fillna(bt["position"].iloc[0])
+    bt["open_return"] = bt["open"].pct_change().fillna(0.0)
 
     trade_cost = fee + slippage
-    bt["daily_return"] = bt["close"].pct_change().fillna(0)
-    held_return = bt["position"].shift(1).fillna(0) * bt["daily_return"]
     turnover = bt["position_change"].abs()
+    # Position active at open[i-1] earns the open[i-1] -> open[i] move.
+    # This includes the exit-bar gap but excludes the pre-entry gap.
+    held_return = bt["position"].shift(1).fillna(0) * bt["open_return"]
     bt["strategy_return"] = (1 + held_return) * (1 - trade_cost) ** turnover - 1
-
     bt["equity"] = init_cash * (1 + bt["strategy_return"]).cumprod()
-    bt["buy_hold_equity"] = init_cash * (1 + bt["daily_return"]).cumprod()
+    bt["buy_hold_equity"] = init_cash * (1 + bt["open_return"]).cumprod()
 
     trades = []
     in_position = False
@@ -220,10 +240,9 @@ def run_backtest(bt_df: pd.DataFrame, model, feature_cols: list, threshold: floa
     for date, row in bt.iterrows():
         if row["position"] == 1 and not in_position:
             in_position = True
-            entry_date, entry_price = date, row["close"]
+            entry_date, entry_price = date, float(row["open"])
         elif row["position"] == 0 and in_position:
-            in_position = False
-            exit_price = row["close"]
+            exit_price = float(row["open"])
             gross_return = exit_price / entry_price - 1
             trades.append({
                 "entry_date": entry_date, "exit_date": date,
@@ -233,12 +252,14 @@ def run_backtest(bt_df: pd.DataFrame, model, feature_cols: list, threshold: floa
                 "status": "closed",
                 "hold_bars": bt.index.get_loc(date) - bt.index.get_loc(entry_date),
             })
+            in_position = False
     if in_position:
         last_row = bt.iloc[-1]
-        gross_return = last_row["close"] / entry_price - 1
+        mark_price = float(last_row["open"])
+        gross_return = mark_price / entry_price - 1
         trades.append({
             "entry_date": entry_date, "exit_date": None,
-            "entry_price": entry_price, "mark_price": last_row["close"],
+            "entry_price": entry_price, "mark_price": mark_price,
             "gross_return": gross_return,
             "net_return": (1 + gross_return) * (1 - trade_cost) - 1,
             "status": "open_mark_to_market",
@@ -250,21 +271,16 @@ def run_backtest(bt_df: pd.DataFrame, model, feature_cols: list, threshold: floa
     bh_return = bt["buy_hold_equity"].iloc[-1] / init_cash - 1
     running_max = bt["equity"].cummax()
     max_drawdown = ((bt["equity"] - running_max) / running_max).min()
-    daily_ret = bt["strategy_return"]
-
+    strategy_returns = bt["strategy_return"]
     periods_per_year = annualization_periods(
         bt.attrs.get("interval", "1h"),
         bt.attrs.get("market_type", "fx"),
     )
-
-    # NOTE on Sharpe with few active bars: when a strategy is flat most of
-    # the time (few trades), strategy_return is 0 for almost every bar, so
-    # std() is estimated from a handful of nonzero observations. The
-    # resulting annualized Sharpe can swing to extreme values (e.g. -20+)
-    # that don't mean what a normal Sharpe means -- treat it as unreliable
-    # below roughly 30-50 active (in-position) bars, and look at
-    # total_return / win_rate / n_trades instead.
-    sharpe = (daily_ret.mean() / daily_ret.std() * np.sqrt(periods_per_year)) if daily_ret.std() > 0 else 0.0
+    volatility = strategy_returns.std()
+    sharpe = (
+        strategy_returns.mean() / volatility * np.sqrt(periods_per_year)
+        if pd.notna(volatility) and volatility > 0 else 0.0
+    )
 
     win_rate = (trades_df["net_return"] > 0).mean() if len(trades_df) else 0.0
     avg_win = trades_df.loc[trades_df["net_return"] > 0, "net_return"].mean() if len(trades_df) and (trades_df["net_return"] > 0).any() else 0.0
@@ -282,7 +298,6 @@ def run_backtest(bt_df: pd.DataFrame, model, feature_cols: list, threshold: floa
         "avg_loss": avg_loss,
     }
     return bt, trades_df, stats
-
 
 def print_stats(ticker: str, window_label: str, stats: dict, n_rows: int):
     print(f"\n{'=' * 55}")
