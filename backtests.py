@@ -207,8 +207,9 @@ def run_backtest(bt_df: pd.DataFrame, model, feature_cols: list, threshold: floa
 
     trade_cost = fee + slippage
     bt["daily_return"] = bt["close"].pct_change().fillna(0)
-    bt["strategy_return"] = bt["position"].shift(1).fillna(0) * bt["daily_return"]
-    bt.loc[bt["position_change"] != 0, "strategy_return"] -= trade_cost
+    held_return = bt["position"].shift(1).fillna(0) * bt["daily_return"]
+    turnover = bt["position_change"].abs()
+    bt["strategy_return"] = (1 + held_return) * (1 - trade_cost) ** turnover - 1
 
     bt["equity"] = init_cash * (1 + bt["strategy_return"]).cumprod()
     bt["buy_hold_equity"] = init_cash * (1 + bt["daily_return"]).cumprod()
