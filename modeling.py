@@ -190,9 +190,11 @@ def train_walk_forward(df: pd.DataFrame, n_splits: int = 5, test_size: int = Non
             "fold": i, "n_train": len(train_idx), "n_test": len(test_idx),
             "auc": m["auc"], "f1": m["f1"], "precision": m["precision"],
             "recall": m["recall"], "accuracy": m["accuracy"],
+            "brier": m["brier"], "log_loss": m["log_loss"],
         })
         stacked_models.append(stacked)
         print(f"       fold {i}: auc={m['auc']:.4f}  f1={m['f1']:.4f}  "
+              f"brier={m['brier']:.4f}  log_loss={m['log_loss']:.4f}  "
               f"precision={m['precision']:.4f}  recall={m['recall']:.4f}")
 
         last_fold_eval = {
@@ -205,7 +207,10 @@ def train_walk_forward(df: pd.DataFrame, n_splits: int = 5, test_size: int = Non
     scores_df = pd.DataFrame(fold_scores)
     avg_auc = scores_df["auc"].mean()
     avg_f1 = scores_df["f1"].mean()
-    print(f"      avg stacked AUC={avg_auc:.4f}  avg F1={avg_f1:.4f}")
+    avg_brier = scores_df["brier"].mean()
+    avg_log_loss = scores_df["log_loss"].mean()
+    print(f"      avg stacked AUC={avg_auc:.4f}  avg F1={avg_f1:.4f}  "
+          f"avg Brier={avg_brier:.4f}  avg log loss={avg_log_loss:.4f}")
     if avg_auc < 0.53:
         print("      NOTE: AUC near 0.5 = little/no edge yet for this pair with "
               "these features. Useful signal to revisit, not a bug to force past.")
