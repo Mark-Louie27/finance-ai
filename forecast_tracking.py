@@ -105,9 +105,6 @@ def record_forecast(
         raise ValueError("tp_dist_pct must be finite and positive")
 
     start = _utc_timestamp(forecast_at)
-    duration = pd.Timedelta(horizon)
-    if pd.isna(duration) or duration <= pd.Timedelta(0):
-        raise ValueError("horizon must be a positive duration")
     if not isinstance(horizon_bars, int) or isinstance(horizon_bars, bool) or horizon_bars < 1:
         raise ValueError("horizon_bars must be a positive integer")
     if not isinstance(interval, str) or not interval:
@@ -140,6 +137,7 @@ def record_forecast(
 def resolve_due_forecasts(
     ticker: str,
     price_df: pd.DataFrame,
+    interval: str,
     as_of=None,
     store_path: str = DEFAULT_STORE,
 ) -> int:
@@ -171,19 +169,21 @@ def resolve_due_forecasts(
             """SELECT forecast_id, forecast_at, horizon_bars, interval,
                       reference_price, stop_dist_pct, tp_dist_pct
                FROM forecasts
-               WHERE ticker=? AND status='pending'
+               WHERE ticker=? AND interval=? AND status='pending'
                ORDER BY forecast_at""",
-            (ticker,),
+            (ticker, interval),
         ).fetchall()
 
         for forecast in pending:
             start = _utc_timestamp(forecast["forecast_at"])
-            start_pos = int(index.searchsorted(start, side="right"))
-            end_pos = start_pos + int(forecast["horizon_bars"]) - 1
-            if (
-                start_pos >= len(index) or end_pos >= len(index)
-                or index[end_pos] > cutoff
-            ):
+            source_pos = int(index.searchsorted(start, side="left"))
+            if source_pos >= len(index) or index[source_pos] != start:
+                # Do not guess the source candle if the caller supplied a
+                # truncated or differently sampled history window.
+                continue
+            start_pos = source_pos + 1
+            end_pos = source_pos + int(forecast["horizon_bars"])
+            if end_pos >= len(index) or index[end_pos] > cutoff:
                 continue
 
             reference = float(forecast["reference_price"])
