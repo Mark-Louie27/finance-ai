@@ -37,7 +37,19 @@ def triple_barrier_labels(df: pd.DataFrame, horizon: int, pt_mult: float = 2.0,
     downstream for purging).
     """
     df = df.copy()
-    close = df["close"].values
+    required = {"open", "high", "low", "close"}
+    missing = required.difference(df.columns)
+    if missing:
+        raise ValueError(f"triple_barrier_labels requires OHLC columns; missing: {sorted(missing)}")
+    if horizon < 1:
+        raise ValueError("horizon must be at least 1 bar")
+    if pt_mult <= 0 or sl_mult <= 0:
+        raise ValueError("pt_mult and sl_mult must be positive")
+
+    open_ = df["open"].to_numpy(dtype=float)
+    high = df["high"].to_numpy(dtype=float)
+    low = df["low"].to_numpy(dtype=float)
+    close = df["close"].to_numpy(dtype=float)
     n = len(close)
     vol = get_daily_vol(df["close"], span=vol_span).values
 
@@ -58,21 +70,36 @@ def triple_barrier_labels(df: pd.DataFrame, horizon: int, pt_mult: float = 2.0,
 
         label = None
         touched = "vertical"
+        exit_price = np.nan
         for j in range(i + 1, end_idx + 1):
-            if close[j] >= upper:
-                touched, label, touch_idx = "upper", 1, j
+            hit_upper = high[j] >= upper
+            hit_lower = low[j] <= lower
+
+            if hit_upper and hit_lower:
+                # OHLC bars cannot reveal which barrier was reached first.
+                # Resolve ambiguity conservatively as a stop-loss.
+                touched, label, touch_idx = "both_stop_first", 0, j
+                exit_price = min(open_[j], lower)
                 break
-            if close[j] <= lower:
+            if hit_lower:
                 touched, label, touch_idx = "lower", 0, j
+                # Account for a gap through the stop barrier.
+                exit_price = min(open_[j], lower)
+                break
+            if hit_upper:
+                touched, label, touch_idx = "upper", 1, j
+                # Account for a gap through the take-profit barrier.
+                exit_price = max(open_[j], upper)
                 break
         else:
             touch_idx = end_idx
 
         if label is None:
             label = 1 if close[end_idx] > close[i] else 0
+            exit_price = close[end_idx]
 
         target[i] = label
-        fwd_return[i] = close[touch_idx] / close[i] - 1
+        fwd_return[i] = exit_price / close[i] - 1
         barrier_touched[i] = touched
         stop_dist_pct[i] = sl_mult * v
         tp_dist_pct[i] = pt_mult * v
