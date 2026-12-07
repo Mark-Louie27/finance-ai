@@ -68,12 +68,21 @@ def score_ticker(ticker: str, period: str, interval: str, file_tag: str = "") ->
     if missing:
         return {"ticker": ticker, "error": f"missing features vs training: {missing}"}
 
-    latest = feat_df.iloc[[-1]]
+    # yfinance timestamps intraday candles at their opening time. Exclude
+    # the currently forming candle so features and labels use closed bars only.
+    bar_duration = horizon_duration(1, interval)
+    closed_feat_df = feat_df.loc[
+        feat_df.index + bar_duration <= pd.Timestamp.now(tz=feat_df.index.tz)
+    ]
+    if closed_feat_df.empty:
+        raise ValueError("No fully closed market candle is available for forecasting")
+
+    latest = closed_feat_df.iloc[[-1]]
     proba_up = float(model.predict_proba(latest[feature_cols])[:, 1][0])
 
     # Resolve older forecasts first, using only completed OHLC bars available now.
     resolve_due_forecasts(
-        ticker, feat_df[["open", "high", "low", "close"]],
+        ticker, closed_feat_df[["open", "high", "low", "close"]],
         as_of=latest.index[-1],
     )
     forecast_horizon = horizon_duration(meta.get("horizon", 8), interval)
@@ -93,7 +102,7 @@ def score_ticker(ticker: str, period: str, interval: str, file_tag: str = "") ->
     # Recompute current volatility the same way triple-barrier labeling did,
     # so the stop/target distances at inference match what the model was
     # trained against.
-    vol_series = get_daily_vol(feat_df["close"], span=lp.get("vol_span", VOL_SPAN))
+    vol_series = get_daily_vol(closed_feat_df["close"], span=lp.get("vol_span", VOL_SPAN))
     current_vol = float(vol_series.iloc[-1])
     stop_dist_pct = lp.get("sl_mult", SL_MULT) * current_vol
     tp_dist_pct = lp.get("pt_mult", PT_MULT) * current_vol
