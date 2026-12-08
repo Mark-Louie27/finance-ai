@@ -29,6 +29,9 @@ from features import fetch_data, add_features, compute_htf_bias, merge_htf_bias
 from labeling import get_daily_vol
 from risk import summarize_trade_plan
 from notify import send_telegram, format_signal_message
+from forecast_tracking import (
+    evaluate_forecasts, horizon_duration, record_forecast, resolve_due_forecasts,
+)
 
 # Needed so joblib can unpickle StackedEnsembleModel objects saved by modeling.py
 from modeling import StackedEnsembleModel  # noqa: F401
@@ -65,8 +68,26 @@ def score_ticker(ticker: str, period: str, interval: str, file_tag: str = "") ->
     if missing:
         return {"ticker": ticker, "error": f"missing features vs training: {missing}"}
 
-    latest = feat_df.iloc[[-1]]
+    # yfinance timestamps intraday candles at their opening time. Exclude
+    # the currently forming candle so features and labels use closed bars only.
+    bar_duration = horizon_duration(1, interval)
+    closed_feat_df = feat_df.loc[
+        feat_df.index + bar_duration <= pd.Timestamp.now(tz=feat_df.index.tz)
+    ]
+    if closed_feat_df.empty:
+        raise ValueError("No fully closed market candle is available for forecasting")
+
+    latest = closed_feat_df.iloc[[-1]]
     proba_up = float(model.predict_proba(latest[feature_cols])[:, 1][0])
+
+    # Resolve only forecasts for this exact sampling interval. The evaluator
+    # counts future bars, not wall-clock hours, so FX session gaps are handled.
+    resolve_due_forecasts(
+        ticker, closed_feat_df[["open", "high", "low", "close"]],
+        interval=interval, as_of=latest.index[-1],
+    )
+    forecast_horizon = horizon_duration(meta.get("horizon", 8), interval)
+    model_version = meta.get("trained_at", "unknown")
 
     if proba_up >= threshold:
         signal = "LONG"
@@ -81,10 +102,23 @@ def score_ticker(ticker: str, period: str, interval: str, file_tag: str = "") ->
     # Recompute current volatility the same way triple-barrier labeling did,
     # so the stop/target distances at inference match what the model was
     # trained against.
-    vol_series = get_daily_vol(feat_df["close"], span=lp.get("vol_span", VOL_SPAN))
+    vol_series = get_daily_vol(closed_feat_df["close"], span=lp.get("vol_span", VOL_SPAN))
     current_vol = float(vol_series.iloc[-1])
     stop_dist_pct = lp.get("sl_mult", SL_MULT) * current_vol
     tp_dist_pct = lp.get("pt_mult", PT_MULT) * current_vol
+
+    forecast_id = record_forecast(
+        ticker=ticker,
+        forecast_at=latest.index[-1],
+        horizon_bars=int(meta.get("horizon", 8)),
+        interval=interval,
+        probability_up=proba_up,
+        reference_price=entry_price,
+        stop_dist_pct=stop_dist_pct,
+        tp_dist_pct=tp_dist_pct,
+        model_version=model_version,
+    )
+    evaluation = evaluate_forecasts(ticker=ticker, model_version=model_version)
 
     trade_plan = summarize_trade_plan(
         direction=signal, entry_price=entry_price, stop_dist_pct=stop_dist_pct,
@@ -99,6 +133,11 @@ def score_ticker(ticker: str, period: str, interval: str, file_tag: str = "") ->
         "bar_time_iso": latest.index[0].isoformat(),
         "signal": signal,
         "proba_up": round(proba_up, 4),
+        "forecast_id": forecast_id,
+        "forecast_horizon": str(forecast_horizon),
+        "forecast_resolved_count": evaluation["n_resolved"],
+        "forecast_classification_accuracy": evaluation["directional_accuracy"],
+        "forecast_brier_score": evaluation["brier_score"],
         "close": round(entry_price, 5),
         **trade_plan,
         "rsi_14": round(float(row["rsi_14"]), 1),
