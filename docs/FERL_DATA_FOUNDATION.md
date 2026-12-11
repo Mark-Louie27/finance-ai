@@ -15,8 +15,6 @@ This release stores news metadata (headline, URL, publication timestamp, languag
 
 ## Installation
 
-Install the repository requirements:
-
 ```bash
 python -m pip install -r requirements.txt
 ```
@@ -46,13 +44,13 @@ python collect_data.py market --ticker EURUSD=X --period 730d --interval 1h
 python collect_data.py market --ticker GC=F --period 2y --interval 1d
 ```
 
-FRED (examples: CPIAUCSL = CPI index, FEDFUNDS = effective federal funds rate, UNRATE = unemployment rate, DGS10 = 10-year Treasury constant maturity rate):
+FRED:
 ```bash
 python collect_data.py fred --series-id CPIAUCSL --start 2010-01-01
 python collect_data.py fred --series-id DGS10 --start 2010-01-01
 ```
 
-World Bank (examples: NY.GDP.MKTP.CD = GDP current US$, FP.CPI.TOTL.ZG = inflation, total; country can be an ISO2 code or `all`):
+World Bank:
 ```bash
 python collect_data.py world-bank --indicator NY.GDP.MKTP.CD --country US --start-year 2000
 python collect_data.py world-bank --indicator FP.CPI.TOTL.ZG --country JPN --start-year 2000
@@ -71,18 +69,23 @@ Use `--db path/to/file.sqlite3` before the subcommand to select another database
 - `economic_observations`: source, series ID, country, observation date, value, unit, collection timestamp.
 - `news_articles`: source, URL, title, UTC publication timestamp, language, domain, source country, collection timestamp.
 - `ingestion_runs`: source, dataset, start/end timestamps, record counts, status, and error details.
+- `raw_provider_snapshots`: source, dataset key, collection timestamp, SHA-256, and structured JSON collector-output snapshot.
 
-Natural keys make repeated downloads idempotent. Re-downloading an observation updates its value and collection timestamp rather than creating duplicate rows. Raw provider payloads are not currently retained; add immutable raw snapshots and provider revision/vintage tracking before using revised macroeconomic series for point-in-time backtests.
+Raw snapshots are written before normalized validation/upserts and linked to the ingestion-run details by hash. Identical writes for the same source, dataset, timestamp, and hash are deduplicated; later collection attempts are retained separately. This is an append-only application workflow, not tamper-proof storage. Back up the SQLite database and use external immutable/object-lock storage if stronger retention guarantees are required.
+
+Important boundary: the archive stores FERL's structured collector output. It is not a byte-for-byte archive of original HTTP response bodies/headers, and some provider adapters may already transform their responses. Provider-native wire-response capture is a later enhancement.
+
+Natural keys make normalized records idempotent. Re-downloading an observation updates its normalized value and collection timestamp rather than creating duplicate rows; the separate raw snapshot preserves the collected version for audit.
 
 ## Data integrity and limitations
 
 - Market timestamps must be timezone-aware and are normalized to UTC. Naive timestamps are rejected rather than assigned an assumed timezone.
 - OHLC prices must be finite, positive, and internally consistent. Duplicate bars are collapsed by timestamp.
 - FRED missing values (represented by a period) and World Bank null values are skipped.
-- GDELT's `seendate` is used as the provider's article-seen timestamp; it should not be treated as a guaranteed original publication timestamp. Preserve this distinction in later event-time work.
+- GDELT's `seendate` is used as the provider's article-seen timestamp; it should not be treated as a guaranteed original publication timestamp.
 - Yahoo Finance's yfinance package is an unofficial interface; check terms, coverage, rate limits, and symbol availability. For production/live feeds, use a licensed provider.
 - API limits, market coverage, historical depth, and redistribution rights vary by provider.
-- Collection is currently manual/CLI-driven. Scheduling, retries with backoff, provider health monitoring, raw payload archiving, and sentiment analysis are future phases.
+- Collection is currently manual/CLI-driven. Scheduling, retries with backoff, provider health monitoring, exact HTTP response archiving, point-in-time macro vintages, and sentiment analysis are future phases.
 - Data collection does not imply predictive value. Validate any feature using time-aware out-of-sample tests and point-in-time availability rules.
 
 ## Tests
@@ -93,39 +96,19 @@ pytest -q
 
 ## Bulk collection and training from the local store
 
-The configured market universe can be collected with:
-
 ```bash
 python collect_universe.py --markets
-```
-
-This uses the ticker/period/interval definitions in `config.py`. Add macro and news collection when ready:
-
-```powershell
-$env:FRED_API_KEY = "your_fred_api_key"
-python collect_universe.py --all
-```
-
-Without a FRED key, run `--markets` or `--news` separately. The bulk collector continues after an individual provider/ticker failure and reports a non-zero exit code if any task fails. It is safe to rerun: stored observations are upserted using their natural keys.
-
-Inspect the current database:
-
-```bash
 python data_status.py
-python data_status.py --db path/to/ferl_market.sqlite3
-```
-
-Train from collected OHLCV rather than downloading data again:
-
-```bash
 python train_from_data.py --ticker EURUSD=X --interval 1h --test-size 500
 python train_from_data.py --ticker BTC-USD --interval 1h --test-size 500
 ```
 
-The training command loads the selected provider/ticker/interval series, converts timestamps to Asia/Manila for the existing session features, builds indicators, creates triple-barrier labels, runs the existing purged walk-forward stacked-ensemble evaluation, backtests the final fold, and saves model/metadata/fold-score/feature artifacts. Use `--no-charts` for a faster run. The default source is `yahoo_finance`; override it with `--source` if another OHLCV adapter is added.
+Set `FRED_API_KEY` before using `python collect_universe.py --all` to include FRED macro series. World Bank and GDELT collection are included in the bulk collector. The bulk collector continues after an individual provider/ticker failure and reports a non-zero exit code if any task fails. It is safe to rerun: normalized observations are upserted using their natural keys, while each run's collector output is archived.
+
+The training command loads the selected provider/ticker/interval series, converts timestamps to Asia/Manila for the existing session features, builds indicators, creates triple-barrier labels, runs the existing purged walk-forward stacked-ensemble evaluation, backtests the final fold, and saves model/metadata/fold-score/feature artifacts. Use `--no-charts` for a faster run.
 
 ### Training safety boundary
 
-The initial training-from-store command uses market OHLCV only. FRED, World Bank, and GDELT records are collected and stored, but are not yet joined to candle rows as model features. This is intentional: macro observations need release timestamps and revision/vintage handling, and news needs reliable publication/event timestamps. Joining either by observation date alone can leak information that was not yet public at the forecast time. Add point-in-time feature alignment and tests before training on macro/news data.
+The initial training-from-store command uses market OHLCV only. FRED, World Bank, and GDELT records are collected and stored, but are not yet joined to candle rows as model features. This is intentional: macro observations need release timestamps and revision/vintage handling, and news needs reliable publication/event timestamps. Joining either by observation date alone can leak information that was not yet public at the forecast time.
 
-The current training script inherits the existing model evaluation design and its limitations. Inspect fold metrics and realistic backtest costs; an ML score is not evidence of a tradable edge. Yahoo Finance data availability and licensing restrictions also apply.
+Inspect fold metrics and realistic backtest costs; an ML score is not evidence of a tradable edge. Yahoo Finance data availability and licensing restrictions also apply.
