@@ -1,3 +1,4 @@
+import json
 import sqlite3
 
 import pandas as pd
@@ -120,8 +121,29 @@ def test_storage_persists_news_and_ingestion_history(tmp_path):
     )
     assert store.counts() == {
         "market_bars": 0, "economic_observations": 0,
-        "news_articles": 1, "ingestion_runs": 1,
+        "news_articles": 1, "ingestion_runs": 1, "raw_provider_snapshots": 0,
     }
+
+
+def test_raw_snapshots_are_hashed_deduplicated_and_preserved(tmp_path):
+    store = FERLDataStore(tmp_path / "ferl.sqlite3")
+    collected_at = "2026-12-11T00:00:00+00:00"
+    original = [{"ticker": "BTC-USD", "close": 90000.0, "provider_field": "kept"}]
+    digest = store.save_raw_snapshot("yahoo_finance", "BTC-USD:1h", collected_at, original)
+    repeated = store.save_raw_snapshot("yahoo_finance", "BTC-USD:1h", collected_at, original)
+    assert digest == repeated
+    changed = [{"ticker": "BTC-USD", "close": 90001.0, "provider_field": "kept"}]
+    store.save_raw_snapshot("yahoo_finance", "BTC-USD:1h", "2026-12-11T01:00:00+00:00", changed)
+
+    with sqlite3.connect(store.database_path) as connection:
+        rows = connection.execute(
+            "SELECT payload_sha256, payload_json FROM raw_provider_snapshots ORDER BY id"
+        ).fetchall()
+    assert len(rows) == 2
+    assert rows[0][0] == digest
+    assert json.loads(rows[0][1]) == original
+    assert json.loads(rows[1][1]) == changed
+    assert store.counts()["raw_provider_snapshots"] == 2
 
 
 def test_empty_market_data_is_a_valid_empty_result():

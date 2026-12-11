@@ -20,10 +20,15 @@ def _run_ingestion(
     try:
         result = collector()
         records = result.to_dict(orient="records") if hasattr(result, "to_dict") else result
+
+        # Archive the collector output before normalization and database upserts.
+        # This is a structured snapshot, not the provider's original HTTP bytes.
+        snapshot_hash = store.save_raw_snapshot(source, dataset, started, records)
         saved = saver(records)
         store.record_ingestion(
             source, dataset, started, datetime.now(timezone.utc).isoformat(),
-            len(records), saved, details={"outcome": "completed"},
+            len(records), saved,
+            details={"outcome": "completed", "raw_snapshot_sha256": snapshot_hash},
         )
         return saved
     except Exception as exc:
