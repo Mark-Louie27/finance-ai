@@ -13,7 +13,17 @@ This layer runs after ingestion and before feature engineering/training.
 - Flag statistically unusual close-to-close returns for review. Never automatically delete a price spike: it may represent a genuine market event.
 - Report stale data using a configurable multiple of the bar interval.
 
-The current source database is the normalized ingestion store. The cleaning command creates separate CSV and JSON outputs; it does not overwrite stored records.
+The cleaning command creates separate CSV and JSON outputs; it does not overwrite stored normalized records.
+
+## Raw collection snapshots
+
+Every successful provider collector response is now saved as a structured JSON snapshot before normalized database validation/upserts. Each snapshot stores its provider/source, dataset key, collection timestamp, deterministic SHA-256 hash, and serialized collector output.
+
+- Repeated identical writes for the same source, dataset, timestamp, and hash are deduplicated.
+- A later collection is stored as a separate snapshot, even if the data changes.
+- The ingestion run records the snapshot hash for traceability.
+- Snapshots are retained in the local SQLite database table `raw_provider_snapshots`; back up this database.
+- This is a structured snapshot of FERL's collector output, not a byte-for-byte copy of the provider's original HTTP response. Exact wire-level response archiving remains future work.
 
 ## Run
 
@@ -36,5 +46,5 @@ Use `--db` and `--output-dir` to select alternate paths.
 
 - Gap detection is a simple interval-based check. Forex and exchange-traded instruments have legitimate market closures; interpret weekend/session gaps using each instrument's trading calendar before treating them as missing data.
 - Outlier detection is a review aid, not proof of bad data.
-- The current database does not yet preserve provider-native raw payloads. Keep original downloaded files separately if you need exact provider-response replay; a dedicated immutable raw archive is a follow-up.
+- Provider collectors may already transform or normalize responses. These snapshots preserve the collector output, not necessarily the exact provider-native response bytes or every HTTP header.
 - This command does not train a model or claim that collected data is predictive or profitable.
