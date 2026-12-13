@@ -1,7 +1,8 @@
-"""SQLite persistence for FERL market, economic, and news observations."""
+"""SQLite persistence for FERL market, economic, news, and raw snapshots."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from pathlib import Path
@@ -75,7 +76,41 @@ class FERLDataStore:
                     status TEXT NOT NULL,
                     details TEXT
                 );
+                CREATE TABLE IF NOT EXISTS raw_provider_snapshots (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    source TEXT NOT NULL,
+                    dataset TEXT NOT NULL,
+                    collected_at TEXT NOT NULL,
+                    payload_sha256 TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    UNIQUE(source, dataset, collected_at, payload_sha256)
+                );
+                CREATE INDEX IF NOT EXISTS idx_raw_snapshots_source_dataset
+                    ON raw_provider_snapshots(source, dataset, collected_at);
             """)
+
+    def save_raw_snapshot(
+        self, source: str, dataset: str, collected_at: str, records: Any
+    ) -> str:
+        """Append a deterministic collector-output snapshot and return its SHA-256.
+
+        This preserves the data returned by FERL's collector before normalized
+        database validation/upserts. It is not a byte-for-byte HTTP response archive.
+        """
+        payload = json.dumps(
+            records, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str
+        )
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO raw_provider_snapshots
+                (source, dataset, collected_at, payload_sha256, payload_json)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (source, dataset, collected_at, digest, payload),
+            )
+        return digest
 
     def save_market_bars(self, records: Iterable[dict[str, Any]]) -> int:
         rows = [(
@@ -195,5 +230,8 @@ class FERLDataStore:
         with self._connect() as connection:
             return {
                 table: int(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
-                for table in ("market_bars", "economic_observations", "news_articles", "ingestion_runs")
+                for table in (
+                    "market_bars", "economic_observations", "news_articles",
+                    "ingestion_runs", "raw_provider_snapshots",
+                )
             }
