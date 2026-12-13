@@ -297,7 +297,8 @@ def save_artifacts(ticker: str, model, feat_df: pd.DataFrame, scores_df: pd.Data
                     feature_cols: list, importances: pd.Series, horizon: int, period: str,
                     interval: str, n_splits: int, threshold: float, backtest_stats: dict,
                     model_dir: str, data_dir: str, labeling_params: dict,
-                    classification_report: str = "", labeled_data_end=None, file_tag: str = ""):
+                    classification_report: str = "", labeled_data_end=None, file_tag: str = "",
+                    market_type: str = None):
     """file_tag lets a caller (e.g. train_ltf.py) save under a distinct
     filename (e.g. "EURUSD_X_ltf_...") without changing the "ticker" field
     stored in metadata, which downstream tools (backtests.py, generate_signals.py)
@@ -318,7 +319,7 @@ def save_artifacts(ticker: str, model, feat_df: pd.DataFrame, scores_df: pd.Data
 
     metadata = {
         "ticker": ticker, "horizon": horizon, "period": period, "interval": interval,
-        "market_type": "crypto" if ticker.upper().endswith("-USD") else "fx",
+        "market_type": market_type or ("crypto" if ticker.upper().endswith("-USD") else "fx"),
         "n_splits": n_splits, "threshold": threshold, "feature_cols": feature_cols,
         "feature_importances": importances.to_dict(),
         "avg_fold_auc": float(scores_df["auc"].mean()),
