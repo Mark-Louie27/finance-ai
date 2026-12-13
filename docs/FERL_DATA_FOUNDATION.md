@@ -90,3 +90,42 @@ Natural keys make repeated downloads idempotent. Re-downloading an observation u
 ```bash
 pytest -q
 ```
+
+## Bulk collection and training from the local store
+
+The configured market universe can be collected with:
+
+```bash
+python collect_universe.py --markets
+```
+
+This uses the ticker/period/interval definitions in `config.py`. Add macro and news collection when ready:
+
+```powershell
+$env:FRED_API_KEY = "your_fred_api_key"
+python collect_universe.py --all
+```
+
+Without a FRED key, run `--markets` or `--news` separately. The bulk collector continues after an individual provider/ticker failure and reports a non-zero exit code if any task fails. It is safe to rerun: stored observations are upserted using their natural keys.
+
+Inspect the current database:
+
+```bash
+python data_status.py
+python data_status.py --db path/to/ferl_market.sqlite3
+```
+
+Train from collected OHLCV rather than downloading data again:
+
+```bash
+python train_from_data.py --ticker EURUSD=X --interval 1h --test-size 500
+python train_from_data.py --ticker BTC-USD --interval 1h --test-size 500
+```
+
+The training command loads the selected provider/ticker/interval series, converts timestamps to Asia/Manila for the existing session features, builds indicators, creates triple-barrier labels, runs the existing purged walk-forward stacked-ensemble evaluation, backtests the final fold, and saves model/metadata/fold-score/feature artifacts. Use `--no-charts` for a faster run. The default source is `yahoo_finance`; override it with `--source` if another OHLCV adapter is added.
+
+### Training safety boundary
+
+The initial training-from-store command uses market OHLCV only. FRED, World Bank, and GDELT records are collected and stored, but are not yet joined to candle rows as model features. This is intentional: macro observations need release timestamps and revision/vintage handling, and news needs reliable publication/event timestamps. Joining either by observation date alone can leak information that was not yet public at the forecast time. Add point-in-time feature alignment and tests before training on macro/news data.
+
+The current training script inherits the existing model evaluation design and its limitations. Inspect fold metrics and realistic backtest costs; an ML score is not evidence of a tradable edge. Yahoo Finance data availability and licensing restrictions also apply.
